@@ -980,6 +980,7 @@ function readForm(root) {
 document.addEventListener('keydown', e => { if (e.key === 'Escape') closeModal(); });
 
 /* ---- cálculos ---- */
+const servAnul = s => !!(s.invoiceId && (S.sales.find(v => v.id === s.invoiceId) || {}).status === 'anulada');
 const EST_SERV = { recibido: { t: 'Recibido', c: 'n', e: '📥' }, asignado: { t: 'Asignado', c: 'b', e: '🙋' }, proceso: { t: 'En proceso', c: 'y', e: '🛠️' }, listo: { t: 'Listo', c: 'p', e: '✨' }, entregado: { t: 'Entregado', c: 'g', e: '🤝' }, cancelado: { t: 'Cancelado', c: 'r', e: '🚫' } };
 const EST_CRED = { activo: { t: 'Activo', c: 'b', e: '🟢' }, vencido: { t: 'Vencido', c: 'r', e: '🔴' }, pagado: { t: 'Pagado sin entregar', c: 'y', e: '📦' }, entregado: { t: 'Entregado', c: 'g', e: '🤝' }, cancelado: { t: 'Cancelado', c: 'n', e: '🚫' } };
 
@@ -1001,7 +1002,7 @@ function dayMovements(d) {
     mv.push({ t: cr ? 'Venta (parte a crédito)' : 'Venta', ref: v.invoice || v.code, who: v.clientName || 'Mostrador', in: v.total - cr, cash: cashOfSale(v), at: v.at }); });
   S.credits.forEach(c => (c.payments || []).filter(p => p.date === d).forEach(p =>
     mv.push({ t: 'Abono ' + (c.type === 'separado' ? 'separado' : 'crédito'), ref: c.code, who: c.clientName, in: p.amount, cash: p.method === 'efectivo' ? p.amount : 0, at: p.at })));
-  S.services.filter(s => s.deliveredAt && !s.invoiceId && String(s.deliveredAt).slice(0, 10) === d).forEach(s => {
+  S.services.filter(s => s.deliveredAt && !servAnul(s) && !s.invoiceId && String(s.deliveredAt).slice(0, 10) === d).forEach(s => {
     const r = (s.total || 0) - (s.advance || 0);
     if (r > 0) mv.push({ t: 'Servicio entregado', ref: s.code, who: s.clientName, in: r, cash: s.payMethod === 'efectivo' ? r : 0, at: s.deliveredAt });
   });
@@ -1021,8 +1022,8 @@ function dayTotals(d) {
 }
 function grossProfit(from, to) {
   let rev = 0, cost = 0;
-  S.sales.filter(v => v.date >= from && v.date <= to && v.status !== 'anulada').forEach(v => { rev += v.total; (v.items || []).forEach(i => cost += (i.cost || 0) * i.qty); });
-  S.services.filter(s => s.deliveredAt && String(s.deliveredAt).slice(0, 10) >= from && String(s.deliveredAt).slice(0, 10) <= to).forEach(s => { rev += s.total || 0; cost += s.cost || 0; });
+  S.sales.filter(v => v.date >= from && v.date <= to && v.status !== 'anulada' && v.type !== 'servicio').forEach(v => { rev += v.total; (v.items || []).forEach(i => cost += (i.cost || 0) * i.qty); });
+  S.services.filter(s => s.deliveredAt && !servAnul(s) && String(s.deliveredAt).slice(0, 10) >= from && String(s.deliveredAt).slice(0, 10) <= to).forEach(s => { rev += s.total || 0; cost += s.cost || 0; });
   return { rev, cost, gross: rev - cost };
 }
 const openCash = () => S.cashdays.find(c => !c.closedAt);
@@ -1087,8 +1088,8 @@ const keepFocus = sel => { const i = $(sel); if (i && i.value) { i.focus(); i.se
 /* ---------------- DASHBOARD ---------------- */
 VIEWS.dashboard = () => {
   const d = today(), mk = monthKey(d), t = dayTotals(d);
-  const mesVentas = S.sales.filter(v => monthKey(v.date) === mk && v.status !== 'anulada').reduce((a, v) => a + v.total, 0);
-  const mesServ = S.services.filter(s => s.deliveredAt && monthKey(s.deliveredAt) === mk).reduce((a, s) => a + (s.total || 0), 0);
+  const mesVentas = S.sales.filter(v => monthKey(v.date) === mk && v.status !== 'anulada' && v.type !== 'servicio').reduce((a, v) => a + v.total, 0);
+  const mesServ = S.services.filter(s => s.deliveredAt && !servAnul(s) && monthKey(s.deliveredAt) === mk).reduce((a, s) => a + (s.total || 0), 0);
   const mesGastos = S.expenses.filter(g => monthKey(g.date) === mk).reduce((a, g) => a + g.amount, 0);
   const gp = grossProfit(mk + '-01', mk + '-31');
   const neta = gp.gross - mesGastos;
@@ -1102,8 +1103,8 @@ VIEWS.dashboard = () => {
   const bajo = S.products.filter(p => p.stock <= (p.min || 0));
 
   const meses = []; for (let i = 5; i >= 0; i--) { const x = new Date(); x.setDate(1); x.setMonth(x.getMonth() - i); meses.push(x.toLocaleDateString('en-CA').slice(0, 7)); }
-  const serie = meses.map(m => S.sales.filter(v => monthKey(v.date) === m && v.status !== 'anulada').reduce((a, v) => a + v.total, 0)
-    + S.services.filter(s => s.deliveredAt && monthKey(s.deliveredAt) === m).reduce((a, s) => a + (s.total || 0), 0));
+  const serie = meses.map(m => S.sales.filter(v => monthKey(v.date) === m && v.status !== 'anulada' && v.type !== 'servicio').reduce((a, v) => a + v.total, 0)
+    + S.services.filter(s => s.deliveredAt && !servAnul(s) && monthKey(s.deliveredAt) === m).reduce((a, s) => a + (s.total || 0), 0));
   const max = Math.max(...serie, 1);
 
   const al = [];
@@ -1172,21 +1173,21 @@ VIEWS.servicios = () => {
   <div class="kpis" style="margin-bottom:15px">
     <div class="kpi"><div class="lab"><span class="em">🔥</span>Activas</div><div class="val">${nfmt(act.length)}</div><div class="sub">en el flujo de trabajo</div></div>
     <div class="kpi"><div class="lab"><span class="em">✨</span>Listas para entregar</div><div class="val">${nfmt(S.services.filter(s => s.status === 'listo').length)}</div><div class="sub">avisar al cliente</div></div>
-    <div class="kpi"><div class="lab"><span class="em">🤝</span>Entregadas este mes</div><div class="val">${nfmt(S.services.filter(s => s.deliveredAt && monthKey(s.deliveredAt) === monthKey(today())).length)}</div><div class="sub">cerradas</div></div>
+    <div class="kpi"><div class="lab"><span class="em">🤝</span>Entregadas este mes</div><div class="val">${nfmt(S.services.filter(s => s.deliveredAt && !servAnul(s) && monthKey(s.deliveredAt) === monthKey(today())).length)}</div><div class="sub">cerradas</div></div>
     <div class="kpi"><div class="lab"><span class="em">💵</span>Saldo por cobrar</div><div class="val">${money(act.reduce((a, s) => a + ((s.total || 0) - (s.advance || 0)), 0))}</div><div class="sub">de órdenes abiertas</div></div>
   </div>
   <div class="toolbar">
-    <div class="seg">${[['pipeline', '🔄 Pipeline'], ['lista', '📋 Lista'], ['cancel', '🚫 Canceladas']].map(([k, t]) => `<button class="${servVista === k ? 'on' : ''}" onclick="servVista='${k}';render()">${t}</button>`).join('')}</div>
+    <div class="seg">${[['pipeline', '🔄 Pipeline'], ['lista', '📋 Lista'], ['entregadas', '✅ Entregadas'], ['cancel', '🚫 Canceladas']].map(([k, t]) => `<button class="${servVista === k ? 'on' : ''}" onclick="servVista='${k}';render()">${t}</button>`).join('')}</div>
     <div class="search"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.3-4.3"/></svg>
       <input type="text" id="sq" placeholder="Buscar por código, cliente o asunto" value="${esc(servQ)}" oninput="servQ=this.value;render()"></div>
     <div class="spacer"></div><button class="btn primary" onclick="nuevaOrden()">➕ Nueva orden</button></div>
   ${servVista === 'pipeline' ? `<div class="pipe">${cols.map(k => {
-    const it = list.filter(s => s.status === k);
+    const it = k === 'entregado' ? [] : list.filter(s => s.status === k);
     return `<div class="col"><div class="col-h"><span class="tag ${EST_SERV[k].c}">${EST_SERV[k].e} ${EST_SERV[k].t}</span><span class="n">${nfmt(it.length)}</span></div>
-      <div class="col-b" data-status="${k}">${it.map(ticketHTML).join('') || `<div class="tiny muted" style="padding:14px 4px;text-align:center">Sin órdenes</div>`}</div></div>`;
+      <div class="col-b" data-status="${k}">${it.map(ticketHTML).join('') || (k === 'entregado' ? `<div class="tiny muted" style="padding:14px 4px;text-align:center">Suelta aquí la orden para entregarla y facturarla.<br>Las entregadas están en 📋 Lista → ✅ Entregadas.</div>` : `<div class="tiny muted" style="padding:14px 4px;text-align:center">Sin órdenes</div>`)}</div></div>`;
   }).join('')}</div>`
       : `<div class="card"><div class="tbl-wrap"><table><thead><tr><th>Código</th><th>Cliente</th><th>Asunto</th><th>Responsable</th><th>Entrega</th><th>Estado</th><th class="num">Total</th><th class="num">Saldo</th></tr></thead><tbody>
-      ${(servVista === 'cancel' ? list.filter(s => s.status === 'cancelado') : list).map(s => `<tr style="cursor:pointer" onclick="verServicio('${s.id}')">
+      ${(servVista === 'cancel' ? list.filter(s => s.status === 'cancelado') : servVista === 'entregadas' ? list.filter(s => s.status === 'entregado') : list.filter(s => !['entregado', 'cancelado'].includes(s.status))).map(s => `<tr style="cursor:pointer" onclick="verServicio('${s.id}')">
         <td class="strong">${esc(s.code)}</td><td>${esc(s.clientName)}<div class="tiny muted">${esc(s.phone || '')}</div></td>
         <td>${esc(s.subject)}</td><td class="tiny">${esc(s.assigned || '—')}</td>
         <td class="tiny ${s.promise && s.promise < today() && !['entregado', 'cancelado'].includes(s.status) ? 'down strong' : 'muted'}">${dmy(s.promise)}</td>
@@ -2410,7 +2411,7 @@ function borrarGasto(id) { S.expenses = S.expenses.filter(g => g.id !== id); sav
 let rFrom = monthKey(today()) + '-01', rTo = today(), rProv = 'PROVEEDOR GENERAL';
 VIEWS.reportes = () => {
   const ventas = S.sales.filter(v => v.date >= rFrom && v.date <= rTo && v.status !== 'anulada');
-  const servs = S.services.filter(s => s.deliveredAt && String(s.deliveredAt).slice(0, 10) >= rFrom && String(s.deliveredAt).slice(0, 10) <= rTo);
+  const servs = S.services.filter(s => s.deliveredAt && !servAnul(s) && String(s.deliveredAt).slice(0, 10) >= rFrom && String(s.deliveredAt).slice(0, 10) <= rTo);
   const gastos = S.expenses.filter(g => g.date >= rFrom && g.date <= rTo);
   const gp = grossProfit(rFrom, rTo), totG = gastos.reduce((a, g) => a + g.amount, 0), neta = gp.gross - totG;
   const met = {}; ventas.forEach(v => (v.payments || []).forEach(p => met[p.method] = (met[p.method] || 0) + p.amount));
@@ -3179,11 +3180,11 @@ DOCS.cartera = () => { const it = carteraItems(); return { title: 'Cuentas por c
 let coF = { from: monthKey(today()) + '-01', to: today(), seller: '', pct: '', base: 'ventas', incServ: true };
 function comisionEventos() {
   const ev = [];
-  S.sales.filter(v => v.status !== 'anulada' && v.date >= coF.from && v.date <= coF.to && v.seller && (!coF.seller || v.seller === coF.seller)).forEach(v => {
+  S.sales.filter(v => v.status !== 'anulada' && v.type !== 'servicio' && v.date >= coF.from && v.date <= coF.to && v.seller && (!coF.seller || v.seller === coF.seller)).forEach(v => {
     const util = (v.items || []).reduce((a, i) => a + i.qty * (i.price - (i.cost || 0)), 0) - (v.discount || 0);
     ev.push({ date: v.date, seller: v.seller, kind: 'Venta', ref: v.invoice || v.code, client: v.clientName, venta: v.total, util });
   });
-  if (coF.incServ) S.services.filter(s => s.deliveredAt && String(s.deliveredAt).slice(0, 10) >= coF.from && String(s.deliveredAt).slice(0, 10) <= coF.to && s.assigned && (!coF.seller || s.assigned === coF.seller)).forEach(s =>
+  if (coF.incServ) S.services.filter(s => s.deliveredAt && !servAnul(s) && String(s.deliveredAt).slice(0, 10) >= coF.from && String(s.deliveredAt).slice(0, 10) <= coF.to && s.assigned && (!coF.seller || s.assigned === coF.seller)).forEach(s =>
     ev.push({ date: String(s.deliveredAt).slice(0, 10), seller: s.assigned, kind: 'Servicio', ref: s.code, client: s.clientName, venta: s.total || 0, util: (s.total || 0) - (s.cost || 0) }));
   ev.forEach(e => { const pct = coF.pct !== '' ? Number(coF.pct) : (S.config.comisiones?.[e.seller] ?? S.config.comisionPct ?? 0); e.pct = pct; e.base = coF.base === 'utilidad' ? e.util : e.venta; e.com = Math.round(e.base * pct / 100); });
   return ev.sort((a, b) => b.date.localeCompare(a.date));
@@ -3447,8 +3448,8 @@ function recargarStock(id) {
 let finF = { from: monthKey(today()) + '-01', to: today() };
 function finData() {
   const { from, to } = finF;
-  const ventas = S.sales.filter(v => v.status !== 'anulada' && v.date >= from && v.date <= to);
-  const servs = S.services.filter(s => s.deliveredAt && String(s.deliveredAt).slice(0, 10) >= from && String(s.deliveredAt).slice(0, 10) <= to);
+  const ventas = S.sales.filter(v => v.status !== 'anulada' && v.type !== 'servicio' && v.date >= from && v.date <= to);
+  const servs = S.services.filter(s => s.deliveredAt && !servAnul(s) && String(s.deliveredAt).slice(0, 10) >= from && String(s.deliveredAt).slice(0, 10) <= to);
   const gastos = S.expenses.filter(g => g.date >= from && g.date <= to && g.category !== 'Inventario');
   const vProd = ventas.reduce((a, v) => a + v.total, 0), vServ = servs.reduce((a, s) => a + (s.total || 0), 0);
   const cProd = ventas.reduce((a, v) => a + (v.items || []).reduce((b, i) => b + i.qty * (i.cost || 0), 0), 0), cServ = servs.reduce((a, s) => a + (s.cost || 0), 0);
@@ -4311,7 +4312,7 @@ function bankBalances(c) {
   const lbl = p => p.method === 'transferencia' ? (p.bank || 'Sin asignar') : p.method === 'tarjeta' ? 'Datáfono / Tarjeta' : p.method === 'cheque' ? 'Cheques' : p.method === 'bono' ? 'Bonos' : (p.bank || p.method);
   (docsDeSesion(c) || []).filter(v => v.status !== 'anulada' && (v.docKind || 'FACTURA') === 'FACTURA').forEach(v => (v.payments || []).forEach(p => { if (p.method === 'efectivo' || p.method === 'credito') return; add(lbl(p), p.amount); }));
   S.credits.forEach(cr => (cr.payments || []).filter(p => p.date === c.id && p.method !== 'efectivo').forEach(p => add(lbl(p), p.amount)));
-  S.services.filter(s => s.deliveredAt && !s.invoiceId && String(s.deliveredAt).slice(0, 10) === c.id && s.payMethod && s.payMethod !== 'efectivo').forEach(s => add(s.payBank || 'Sin asignar', (s.total || 0) - (s.advance || 0)));
+  S.services.filter(s => s.deliveredAt && !servAnul(s) && !s.invoiceId && String(s.deliveredAt).slice(0, 10) === c.id && s.payMethod && s.payMethod !== 'efectivo').forEach(s => add(s.payBank || 'Sin asignar', (s.total || 0) - (s.advance || 0)));
   movsDeSesion(c).forEach(m => { if (m.medio === 'efectivo') return; if (m.tipo === 'INGRESO') add(m.banco, m.valor); else if (m.tipo === 'EGRESO') add(m.banco, -m.valor); });
   S.expenses.filter(g => g.date === c.id && g.method && g.method !== 'efectivo' && !g.mcId && g.banco).forEach(g => add(g.banco, -g.amount));
   (S.notes || []).filter(n => (n.sid ? n.sid === c.sid : n.date === c.id)).forEach(n => { if (n.type === 'ND' && n.medio === 'transferencia') add(n.banco, n.total); else if (n.type === 'NC' && n.reintegro === 'transferencia') add(n.banco, -n.total); });
@@ -6632,6 +6633,16 @@ async function amkIr(s) {
   toast('Estás en ' + AMK_NOMBRE[s], s === 'todas' ? '📊' : '🏬');
 }
 (function () { const _r = render; render = function () { const out = _r.apply(this, arguments); try { amkBadge(); } catch (e) { } return out; }; })();
+
+/* ---- orden cuya factura se anuló: vuelve a Listo (se puede volver a entregar y facturar) ---- */
+function servSync() {
+  let n = 0;
+  (S.services || []).forEach(s => { if (!servAnul(s)) return; const v = S.sales.find(x => x.id === s.invoiceId);
+    (s.history = s.history || []).push({ at: nowISO(), t: 'Factura ' + (v.invoice || '') + ' anulada: la orden vuelve a Listo' });
+    Object.assign(s, { status: 'listo', deliveredAt: null, invoiceId: null, invoiceNum: null, payMethod: null, payBank: null, payRef: null }); n++; });
+  if (n) save('services');
+}
+(function () { const _r = render; render = function () { try { servSync(); } catch (e) { } return _r.apply(this, arguments); }; })();
 </script>
 </body>
 </html>
