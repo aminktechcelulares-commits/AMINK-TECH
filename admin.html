@@ -6170,10 +6170,8 @@ async function ytBgUndo(id) { const p = S.products.find(x => x.id === id); if (!
   const _inv = VIEWS.inventario;
   VIEWS.inventario = function () {
     const n = ytBgPending().length;
-    const clearBtn = SUPA_ON && SUPA_SES ? `<button class="btn sm" onclick="ytClearPublishedCatalog()" title="Borrar fotos viejas de Supabase">🗑️ Limpiar Supabase</button>` : '';
     const banner = n ? `<div class="alertbox y" style="margin-bottom:14px;align-items:center"><span class="em">🖼️</span><div style="flex:1"><b>${n} productos con el fondo de la foto.</b> Quítalo con un clic para que el catálogo se vea profesional.</div><button class="btn primary sm" onclick="ytBgAll()">✨ Quitar fondo</button></div>` : '';
-    const supaBtn = !n ? `<div class="alertbox b" style="margin-bottom:14px;align-items:center"><span class="em">☁️</span><div style="flex:1">Si las fotos del catálogo público se ven con fondo de madera, limpia Supabase para usar las fotos procesadas.</div>${clearBtn}</div>` : '';
-    return supaBtn + banner + _inv.apply(this, arguments);
+    return banner + _inv.apply(this, arguments);
   };
 })();
 
@@ -6522,23 +6520,6 @@ function ytBgAuto() {
 })();
 
 
-/* ---- V14: Borrar catálogo publicado en Supabase (para usar el fallback con fotos procesadas) ---- */
-async function ytClearPublishedCatalog() {
-  if (!confirm('¿Borrar el catálogo publicado en Supabase?\n\nEl sitio público mostrará las fotos procesadas que ya tiene incrustadas.\nPuedes volver a publicar desde aquí cuando quieras.')) return;
-  try {
-    const h = { apikey: SUPA.key, Authorization: 'Bearer ' + (SUPA_SES && SUPA_SES.at || ''), 'Content-Type': 'application/json' };
-    // Borrar public/catalog, public/logo y todas las images/*
-    for (const path of ['public/catalog', 'public/catalog_chapinero', 'public/catalog_modelia', 'public/logo']) {
-      await fetch(SUPA.url + '/rest/v1/ep_store?path=eq.' + encodeURIComponent(path), { method: 'DELETE', headers: h });
-    }
-    // Borrar imágenes
-    await fetch(SUPA.url + '/rest/v1/ep_store?path=like.images%25', { method: 'DELETE', headers: h });
-    toast('Catálogo borrado de Supabase. El sitio usa las fotos del fallback.', '✅');
-    try { audit('CATALOG_CLEARED', 'Catálogo publicado borrado de Supabase'); } catch(e){}
-  } catch (e) {
-    toast('Error al borrar: ' + (e.message || e), '🚫');
-  }
-}
 
 
 /* ================= AMINK · Sedes independientes (Chapinero / Modelia) + Gerencia consolidada ================= */
