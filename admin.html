@@ -4252,7 +4252,7 @@ function verNotas() {
 function receivables() {
   const t = today(); const out = [];
   const urg = due => { if (!due) return { k: 'y', d: 900, t: 'Sin fecha' }; const dias = Math.round((new Date(due + 'T00:00:00') - new Date(t + 'T00:00:00')) / 86400000); return dias < 0 ? { k: 'r', d: dias, t: 'Vencido ' + Math.abs(dias) + 'd' } : dias === 0 ? { k: 'o', d: 0, t: 'Vence hoy' } : dias <= 3 ? { k: 'o', d: dias, t: 'En ' + dias + 'd' } : dias <= 8 ? { k: 'y', d: dias, t: 'En ' + dias + 'd' } : { k: 'g', d: dias, t: 'En ' + dias + 'd' }; };
-  S.sales.filter(v => v.status === 'pendiente' && v.fiado && !v.fiado.paid).forEach(v => out.push({ tipo: '📝 Fiado', ref: v.invoice || v.code, cliente: v.clientName, saldo: v.fiado.amount || v.total, due: v.fiado.due, u: urg(v.fiado.due), act: `cobrarFiado('${v.id}')`, lbl: '💵 Cobrar' }));
+  S.sales.filter(v => v.status === 'pendiente' && v.fiado && !v.fiado.paid).forEach(v => out.push({ tipo: '📝 Fiado', ref: v.invoice || v.code, cliente: v.clientName, saldo: v.fiado.amount || v.total, due: (fiProx(v) || {}).date || v.fiado.due, u: urg((fiProx(v) || {}).date || v.fiado.due), act: `cobrarFiado('${v.id}')`, lbl: '💵 Cobrar' }));
   S.credits.filter(c => ['activo', 'vencido'].includes(c.status) && creditBalance(c) > 0).forEach(c => { const nd = (c.schedule || []).find(s => !s.paid); const due = (nd ? nd.date : c.firstDue) || null; out.push({ tipo: c.type === 'separado' ? '🎁 Separado' : '💳 Crédito', ref: c.code, cliente: c.clientName, saldo: creditBalance(c), due, u: urg(due), act: `abonarCredito('${c.id}')`, lbl: '➕ Abono' }); });
   S.services.filter(s => !['entregado', 'cancelado'].includes(s.status) && ((s.total || 0) - (s.advance || 0)) > 0).forEach(s => { const due = s.promise || null; out.push({ tipo: '🧾 Orden', ref: s.code, cliente: s.clientName, saldo: (s.total || 0) - (s.advance || 0), due, u: urg(due), act: `verServicio('${s.id}')`, lbl: '👁️ Ver' }); });
   S.wholesale.filter(w => (w.balance || 0) > 0).forEach(w => out.push({ tipo: '🏪 Mayorista', ref: w.name, cliente: w.name, saldo: w.balance, due: null, u: urg(null), act: `go('mayoristas')`, lbl: '👁️ Ver' }));
@@ -4295,15 +4295,21 @@ function toggleNotif(e) { if (e) e.stopPropagation(); const pop = $('#notifPop')
 document.addEventListener('click', e => { const pop = document.getElementById('notifPop'); if (pop && pop.classList.contains('open') && !e.target.closest('.notif-wrap')) pop.classList.remove('open'); });
 function cobrarFiado(id) {
   const v = S.sales.find(x => x.id === id); if (!v || v.status !== 'pendiente') return;
-  const saldo = v.fiado ? v.fiado.amount : ((v.payments || []).find(p => p.method === 'fiado')?.amount || v.total);
+  let saldo = v.fiado ? v.fiado.amount : ((v.payments || []).find(p => p.method === 'fiado')?.amount || v.total);
   modal({
     title: 'Cobrar fiado · ' + (v.invoice || v.code), em: '💵', ok: 'Registrar pago',
     body: `<div class="alertbox g"><span class="em">💵</span><div>Saldo por cobrar: <b>${money(saldo)}</b> · Cliente: <b>${esc(v.clientName)}</b>${v.fiado?.due ? ' · Compromiso: <b>' + dmy(v.fiado.due) + '</b>' : ''}</div></div>
-      <label class="field" style="margin-top:12px"><span>Medio de pago</span><select name="method" onchange="document.getElementById('cfBank').style.display=this.value==='transferencia'?'block':'none'"><option value="efectivo">💵 Efectivo</option><option value="transferencia">📲 Transferencia</option></select></label>
+      ${fiPlanHTML(v)}<label class="field" style="margin-top:12px"><span>Valor que paga</span>${mnyInput('monto', Math.min(saldo, (fiProx(v) || {}).amount || saldo))}</label>
+      <label class="field"><span>Medio de pago</span><select name="method" onchange="document.getElementById('cfBank').style.display=this.value==='transferencia'?'block':'none'"><option value="efectivo">💵 Efectivo</option><option value="transferencia">📲 Transferencia</option></select></label>
       <div id="cfBank" style="display:none"><label class="field"><span>Banco / entidad</span>${selBanco('', 'banco')}</label></div>
       <label class="field"><span>Comprobante <span class="hint">(opcional)</span></span><input type="text" name="ref"></label>`,
     onSubmit: f => {
       const c = openCash(); if (!c) return toast('Abre la caja para registrar el cobro', '⚠️');
+      const pago = Math.round(Number(f.monto) || 0); if (pago <= 0) return toast('Escribe el valor que paga', '⚠️'); if (pago > saldo + 0.5) return toast('El pago supera el saldo (' + money(saldo) + ')', '🚫');
+      const resta = Math.max(0, saldo - pago);
+      if (v.fiado) { (v.fiado.abonos = v.fiado.abonos || []).push({ date: today(), at: nowISO(), sid: c.sid, amount: pago, method: f.method, bank: f.banco || '', ref: f.ref || '' }); v.fiado.amount = resta; fiMarcar(v); }
+      if (resta > 0) { v.cobradoCon = f.method + (f.banco ? ' · ' + f.banco : ''); S.cashMoves.unshift({ id: uid('mc'), code: consec('MC'), sid: c.sid, date: today(), at: nowISO(), tipo: 'INGRESO', concepto: 'Abono fiado ' + (v.invoice || v.code), tercero: v.clientName, valor: pago, medio: f.method, banco: f.banco || '', soporte: f.ref || '', user: curUser()?.nombre || S.config.user }); audit('ABONO_FIADO', (v.invoice || v.code) + ' ' + money(pago) + ' · resta ' + money(resta), v.code); save('sales', 'cashMoves', 'counters'); closeModal(); render(); return toast('Abono registrado · resta ' + money(resta), '💵'); }
+      saldo = pago;   /* el ingreso de caja es lo que paga ahora */
       v.status = 'ok'; if (v.fiado) { v.fiado.paid = true; v.fiado.settledDate = today(); v.fiado.settledMethod = f.method; v.fiado.settledBank = f.banco || ''; }
       v.cobradoCon = f.method + (f.banco ? ' · ' + f.banco : '');
       S.cashMoves.unshift({ id: uid('mc'), code: consec('MC'), sid: c.sid, date: today(), at: nowISO(), tipo: 'INGRESO', concepto: 'Cobro fiado ' + (v.invoice || v.code), tercero: v.clientName, valor: saldo, medio: f.method, banco: f.banco || '', soporte: f.ref || '', user: curUser()?.nombre || S.config.user });
@@ -6343,7 +6349,7 @@ function ytBgAuto() {
     return `<div class="pv-pay"><div class="pv-pay-h"><b>${m[1]}</b><input class="pv-in pv-amt" id="pvpay${i}" data-pv="pay" data-i="${i}" inputmode="numeric" value="${p.amount ? nfmt(p.amount) : ''}" placeholder="0"><button type="button" class="pv-x" tabindex="-1" onclick="PV.delPay(${i})" title="Quitar">✕</button></div>
       ${p.method === 'efectivo' ? `<div class="pv-q">${[['Exacto', 0], ['20.000', 20000], ['50.000', 50000], ['100.000', 100000]].map(([l, v]) => `<button type="button" tabindex="-1" onclick="PV.cash(${i},${v})">${l}</button>`).join('')}<button type="button" tabindex="-1" onclick="conteoEfectivo()" title="Contar billetes">🧮</button></div>` : ''}
       ${needRef ? `<div class="pv-ref">${needBank ? `<select class="pv-in" data-pv="bank" data-i="${i}"><option value="">— Banco —</option>${BANCOS.map(b => `<option ${b === p.bank ? 'selected' : ''}>${esc(b)}</option>`).join('')}</select>` : ''}<input class="pv-in" id="pvref${i}" data-pv="ref" data-i="${i}" placeholder="${p.method === 'cheque' ? 'Nº cheque' : p.method === 'otros' ? '¿Cuál?' : 'Comprobante'}" value="${esc(p.ref || '')}"></div>` : ''}
-      ${p.method === 'fiado' ? `<div class="pv-ref"><label class="pv-lab" style="margin:0">Se compromete a pagar el</label><input class="pv-in" type="date" value="${posHdr.fiadoDue || addDays(today(), 8)}" onchange="posHdr.fiadoDue=this.value"></div>` : ''}</div>`;
+      ${['fiado', 'credito'].includes(p.method) ? planPosHTML(p, i) : ''}</div>`;
   };
   const paysHTML = () => `<div class="pv-chips">${MEDIO_CHIPS.map(([k, e, l]) => `<button type="button" class="pv-mc ${pays.some(p => p.method === k && (p.amount || k === 'efectivo' && pays.length === 1)) ? 'on' : ''}" onclick="PV.chip('${k}')"><span>${e}</span>${l}</button>`).join('')}</div>${pays.map(payHTML).join('')}`;
   const sideInner = () => {
@@ -6573,7 +6579,10 @@ function ytBgAuto() {
     if (fp) { const cli = posHdr.clientId ? S.clients.find(x => x.id === posHdr.clientId) : null; if (!cli || cli.doc === CF_ID) return toast('El fiado exige un cliente identificado', '🚫'); }
     const n0 = S.sales.length, due = posHdr.fiadoDue || addDays(today(), 8), amt = fp ? fp.amount : 0;
     await _grabar();
-    if (fp && S.sales.length > n0 && S.sales[0].docKind === 'FACTURA') { const v = S.sales[0]; v.status = 'pendiente'; v.fiado = { amount: amt, due, paid: false }; v.metodo = 'FIADO'; posHdr.fiadoDue = ''; save('sales'); if (route === 'pos') render(); }
+    if (fp && S.sales.length > n0 && S.sales[0].docKind === 'FACTURA') { const v = S.sales[0], n = Math.max(1, Number(posHdr.fiN) || 1); v.status = 'pendiente'; v.fiado = { amount: amt, total: amt, due, paid: false, cuotas: n, freq: posHdr.fiFreq || 'mensual', schedule: buildPlan(amt, n, posHdr.fiFreq || 'mensual', due) }; v.metodo = 'FIADO'; posHdr.fiadoDue = ''; posHdr.fiN = 1; save('sales'); if (route === 'pos') render(); }
+    if (S.sales.length > n0 && S.sales[0].creditId) { const cr = S.credits.find(x => x.id === S.sales[0].creditId), n = Math.max(1, Number(posHdr.crN) || 1);
+      if (cr && (n > 1 || posHdr.crFirst)) { const first = posHdr.crFirst || cr.firstDue, fr = posHdr.crFreq || 'mensual'; Object.assign(cr, { installments: n, freq: fr, firstDue: first, schedule: buildPlan(cr.grandTotal, n, fr, first) }); save('credits'); }
+      posHdr.crN = 1; posHdr.crFirst = ''; if (route === 'pos') render(); }
   };
 })();
 
@@ -6862,6 +6871,37 @@ async function amkSyncNum() {
 
 /* PIN por perfil: si amkPrepSede cambió algún PIN, se guarda la configuración (amkPinGuardado) */
 (function () { const _p = amkPrepSede; amkPrepSede = function () { const pins = () => JSON.stringify(((S.config || {}).users || []).map(u => u.id + ':' + u.pin)); const a = pins(); const r = _p.apply(this, arguments); if (pins() !== a) save('config'); return r; }; })();
+
+/* ---- plan de cuotas al vender a crédito o fiado ---- */
+function planPosHTML(p, i) {
+  const k = p.method === 'fiado' ? 'fi' : 'cr', cli = posHdr.clientId && S.clients.find(x => x.id === posHdr.clientId);
+  const first = k === 'fi' ? (posHdr.fiadoDue || addDays(today(), 8)) : (posHdr.crFirst || addDays(today(), (cli && cli.diasCredito) || 30));
+  const n = Math.max(1, Number(posHdr[k + 'N']) || 1), fr = posHdr[k + 'Freq'] || 'mensual';
+  const setF = k === 'fi' ? 'posHdr.fiadoDue=this.value' : 'posHdr.crFirst=this.value';
+  return `<div class="pv-ref" style="flex-wrap:wrap;gap:6px">
+    <label class="pv-lab" style="margin:0;width:100%">Cuotas · frecuencia · primera fecha</label>
+    <input class="pv-in" type="number" min="1" max="60" value="${n}" style="width:70px" title="Número de cuotas" onchange="posHdr.${k}N=Math.max(1,Math.min(60,Number(this.value)||1));planPosTxt('${k}',${i})">
+    <select class="pv-in" style="width:auto" onchange="posHdr.${k}Freq=this.value;planPosTxt('${k}',${i})">${[['semanal', 'Semanal'], ['quincenal', 'Quincenal'], ['mensual', 'Mensual']].map(([v, l]) => `<option value="${v}" ${v === fr ? 'selected' : ''}>${l}</option>`).join('')}</select>
+    <input class="pv-in" type="date" value="${first}" style="width:auto" onchange="${setF};planPosTxt('${k}',${i})">
+    <span class="tiny muted" id="pvplan${i}" style="width:100%">${planPosRes(k, p.amount)}</span></div>`;
+}
+function planPosRes(k, monto) {
+  const n = Math.max(1, Number(posHdr[k + 'N']) || 1), fr = { semanal: 'semanales', quincenal: 'quincenales', mensual: 'mensuales' }[posHdr[k + 'Freq'] || 'mensual'];
+  return n === 1 ? 'Un solo pago' : (monto > 0 ? n + ' cuotas ' + fr + ' de ' + money(Math.round(monto / n)) : n + ' cuotas ' + fr);
+}
+function planPosTxt(k, i) { const e = document.getElementById('pvplan' + i); if (e) e.textContent = planPosRes(k, (pays[i] || {}).amount || 0); }
+/* fiado con cuotas: próxima cuota sin pagar y marcado de cuotas según lo abonado */
+function fiProx(v) { return ((v.fiado && v.fiado.schedule) || []).find(q => !q.paid) || null; }
+function fiMarcar(v) {
+  const f = v.fiado; if (!f || !f.schedule) return;
+  const pagado = (f.total || 0) - (f.amount || 0); let acc = 0;
+  f.schedule.forEach(q => { acc += q.amount; q.paid = acc <= pagado + 0.5; });
+  const nx = fiProx(v); if (nx) f.due = nx.date;
+}
+function fiPlanHTML(v) {
+  const f = v.fiado; if (!f || !f.schedule || f.schedule.length < 2) return '';
+  return `<table class="tbl" style="margin-top:10px"><thead><tr><th>#</th><th>Fecha</th><th class="num">Cuota</th><th></th></tr></thead><tbody>${f.schedule.map(q => `<tr><td>${q.n}</td><td>${dmy(q.date)}</td><td class="num">${money(q.amount)}</td><td>${q.paid ? '<span class="tag g">Pagada</span>' : q.date < today() ? '<span class="tag r">Vencida</span>' : ''}</td></tr>`).join('')}</tbody></table>`;
+}
 </script>
 </body>
 </html>
