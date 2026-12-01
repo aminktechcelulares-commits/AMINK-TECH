@@ -770,7 +770,16 @@ const NS = () => 'store/' + SEDE + '/';
 let DBX = null, dirty = new Set(), saveTimer = null;
 /* Huella de lo último sincronizado por sección: permite saber qué cambios locales aún no suben a la nube */
 let SYN = {}; try { SYN = JSON.parse(localStorage.getItem('yt_syn_' + SEDE) || '{}'); } catch (e) { SYN = {}; }
-const synSave = () => { try { localStorage.setItem('yt_syn_' + SEDE, JSON.stringify(SYN)); } catch (e) { } };
+let lsBad = false;   /* true: la copia local no se pudo guardar y no se compara con la nube */
+function lsPut(v) {
+  try { localStorage.setItem(LS, v); lsBad = false; return; } catch (e) { }
+  if (DBX && DBX === SUPA_DB) {
+    try { Object.keys(localStorage).filter(x => /^efimg_/.test(x)).forEach(x => localStorage.removeItem(x)); localStorage.setItem(LS, v); lsBad = false; return; } catch (e) { }
+    try { localStorage.removeItem(LS); } catch (e) { }
+  }
+  lsBad = true; SYN = {}; try { localStorage.removeItem('yt_syn_' + SEDE); } catch (e) { }
+}
+const synSave = () => { if (lsBad) return; try { localStorage.setItem('yt_syn_' + SEDE, JSON.stringify(SYN)); } catch (e) { } };
 const hashStr = s => { let h = 5381; for (let i = 0; i < s.length; i++) { h = ((h << 5) + h + s.charCodeAt(i)) | 0; } return s.length + ':' + h; };
 let LS = 'ef_gestion_v1_' + SEDE;
 async function initStore() {
@@ -852,14 +861,14 @@ const themeHex = k => (S.config.theme || DEFAULTS.config.theme)[k];
 
 function save(...keys) {
   (keys.length ? keys : KEYS).forEach(k => dirty.add(k));
-  try { localStorage.setItem(LS, JSON.stringify(S)); } catch (e) { }
+  lsPut(JSON.stringify(S));
   clearTimeout(saveTimer); saveTimer = setTimeout(flush, 420);
 }
 async function flush() {
   if (!DBX || !dirty.size) { dirty.clear(); return; }
   const ks = [...dirty]; dirty.clear();
   let failed = false;
-  for (const k of ks) { try { const h = hashStr(JSON.stringify(S[k])); await DBX.doc(NS() + k).set({ v: S[k], at: nowISO() }); SYN[k] = h; } catch (e) { failed = true; dirty.add(k); } }
+  for (const k of ks) { try { const h = hashStr(JSON.stringify(S[k])); await DBX.doc(NS() + k).set({ v: S[k], at: nowISO() }); if (!lsBad) SYN[k] = h; } catch (e) { failed = true; dirty.add(k); } }
   synSave();
   try {
     if (DBX === SUPA_DB) {
@@ -5058,7 +5067,7 @@ function ytQuitarSeed(){
   S.products = S.products.filter(p => !isOld(p));
   S.kardex = (S.kardex || []).filter(k => !ids.has(k.productId));
   S.priceHistory = (S.priceHistory || []).filter(h => !ids.has(h.productId));
-  try { localStorage.setItem(LS, JSON.stringify(S)); } catch (e) { }
+  lsPut(JSON.stringify(S));
   return rm;
 }
 
@@ -5268,7 +5277,8 @@ function v8Sync() {
         hidden: !!p.webHidden, agotado: !!p.agotado, tipo: p.tipo || 'normal', sub: p.sub || '', modelos: p.modelos || [], colores: (p.colores || []).map(c => ({ n: c.n, k: c.k, url: c.url || '', off: !!c.off })), refs: (p.modelos || []).map(n => ({ m: v8BrandOf(n), n, off: (p.modelosOff || []).includes(n) })), img: p.imgUrl || '',
         ref: p.code || '', brand: p.brand || '', hasImg: !!(p.img && !p.imgUrl), desc: String(p.webDesc || '').slice(0, 600), sinInv: !!p.sinInv, nobg: !!p.nobg };
     });
-    localStorage.setItem('ep_web_inv', JSON.stringify({ at: nowISO(), items: out }));
+    window.ytWebInv = { at: nowISO(), items: out };
+    try { localStorage.setItem('ep_web_inv', JSON.stringify(window.ytWebInv)); } catch (e) { }   /* el navegador puede estar lleno de fotos */
   } catch (e) { }
 }
 
@@ -5638,7 +5648,7 @@ async function supaStart() {
       take.forEach(([k, v, ch]) => { S[k] = v; SYN[k] = ch; });
       synSave();
       S.config = Object.assign({}, DEFAULTS.config, S.config || {}); S.products.forEach(v8Ensure);
-      try { localStorage.setItem(LS, JSON.stringify(S)); } catch (e) { }
+      lsPut(JSON.stringify(S));
       DBX = SUPA_DB; await preloadImgs().catch(() => { });
       const have = new Set(rows.map(r => r.path)); KEYS.forEach(k => { if (!have.has(NS() + k)) kept.push(k); });
     } else { DBX = SUPA_DB; save(); }
@@ -5659,7 +5669,7 @@ function ytRestaurarBak() {
 let supaCatT = null;
 function supaPushCatalog() {
   if (DBX !== SUPA_DB) return; clearTimeout(supaCatT);
-  supaCatT = setTimeout(() => { try { const d = JSON.parse(localStorage.getItem('ep_web_inv') || '{}'); d.site = ytPublicSite(); if (SEDES[SEDE]) SUPA_DB.doc('public/catalog_' + SEDE).set(d).catch(() => { }); ytPushLogo(); } catch (e) { } }, 800);
+  supaCatT = setTimeout(() => { try { const d = Object.assign({}, window.ytWebInv || JSON.parse(localStorage.getItem('ep_web_inv') || '{}')); d.site = ytPublicSite(); if (SEDES[SEDE]) SUPA_DB.doc('public/catalog_' + SEDE).set(d).catch(() => { }); ytPushLogo(); } catch (e) { } }, 800);
 }
 (function () { const _s = v8Sync; v8Sync = function () { _s(); supaPushCatalog(); }; })();
 function supaPanel() {
@@ -6577,7 +6587,7 @@ async function amkConsolidar() {
       });
     });
     if (cfg) M.config = Object.assign({}, cfg, { categorias: [...cats] });
-    try { localStorage.setItem(LS, JSON.stringify(M)); } catch (e) { }
+    lsPut(JSON.stringify(M));
     S = JSON.parse(JSON.stringify(DEFAULTS)); await initStore();
     S.products.forEach(v8Ensure);
     supaState = 'ok'; supaBadge();
