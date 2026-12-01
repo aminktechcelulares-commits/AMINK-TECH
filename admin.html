@@ -1828,7 +1828,7 @@ function abonarCredito(id) {
   });
 }
 function entregarCredito(id) { const c = S.credits.find(x => x.id === id); c.status = 'entregado'; c.deliveredAt = nowISO(); save('credits'); closeModal(); render(); toast('Entregado', '🤝'); }
-function anularCredito(id) { const c = S.credits.find(x => x.id === id); c.status = 'cancelado'; save('credits'); closeModal(); render(); toast('Anulado', '🚫'); }
+function anularCredito(id) { if (perfil() !== 'gerencia') return toast('Solo gerencia puede hacer esto', '🔐'); const c = S.credits.find(x => x.id === id); if (!c || !confirm('¿Anular este crédito? La deuda deja de figurar en cartera.')) return; try { audit('CREDITO_ANULADO', (c.clientName || '') + ' · ' + money(c.total || 0)); } catch (e) { } c.status = 'cancelado'; save('credits'); closeModal(); render(); toast('Anulado', '🚫'); }
 function waCredito(id) {
   const c = S.credits.find(x => x.id === id), nd = nextDue(c);
   window.open(waLink(c.phone, `¡Hola ${c.clientName}! 👋\n\nLe saluda *${S.config.biz}*.\n\n📋 ${c.type === 'separado' ? 'Separado' : 'Crédito'}: *${c.code}*\n🛍️ ${c.desc || ''}\n💰 Saldo pendiente: *${money(creditBalance(c))}*${nd ? `\n📅 Próxima cuota: *${dmy(nd)}*` : ''}\n\n¡Gracias por su puntualidad! 🙌`), '_blank');
@@ -2433,7 +2433,7 @@ function nuevoGasto() {
     }
   });
 }
-function borrarGasto(id) { S.expenses = S.expenses.filter(g => g.id !== id); save('expenses'); render(); toast('Gasto eliminado', '🗑️'); }
+function borrarGasto(id) { if (perfil() !== 'gerencia') return toast('Solo gerencia puede hacer esto', '🔐'); const g0 = S.expenses.find(g => g.id === id); if (!g0 || !confirm('¿Eliminar este gasto? Cambia los reportes de ese día.')) return; try { audit('GASTO_ELIMINADO', (g0.desc || g0.concept || '') + ' · ' + money(g0.amount || g0.valor || 0)); } catch (e) { } S.expenses = S.expenses.filter(g => g.id !== id); save('expenses'); render(); toast('Gasto eliminado', '🗑️'); }
 
 /* ---------------- REPORTES ---------------- */
 let rFrom = monthKey(today()) + '-01', rTo = today(), rProv = 'PROVEEDOR GENERAL';
@@ -3033,7 +3033,7 @@ function confirmarVenta(f) {
   if (posHdr.docType === 'FE') cufeFor(v).then(cu => { v.cufe = cu; save('sales'); });
   S.sales.unshift(v);
   if (cli) { cli.purchases = (cli.purchases || 0) + 1; cli.spent = (cli.spent || 0) + total; cli.last = today(); cli.cats = [...new Set([...(cli.cats || []), ...cart.map(i => i.category).filter(Boolean)])]; }
-  cart = []; pays = []; posHdr = { ...posHdr, nit: '', clientName: 'Consumidor final', phone: '' };
+  cart = []; pays = []; posHdr = { ...posHdr, docKind: 'FACTURA', nit: '', clientName: 'Consumidor final', phone: '' };
   save('sales', 'products', 'clients', 'credits', 'kardex', 'counters'); closeModal(); render(); verTicket(v.id); toast('Venta ' + v.invoice + ' grabada', '🎉');
 }
 async function cufeFor(v) {
@@ -3999,7 +3999,7 @@ function movimientoCaja() {
       <div id="mcBank" style="display:none"><label class="field"><span>Banco / entidad</span>${selBanco('', 'banco')}</label></div>`,
     onSubmit: f => {
       if (!f.valor) return toast('Valor inválido', '⚠️'); const c = openCash();
-      if (f.tipo === 'EGRESO') { if (!can('egresos')) return toast('Tu perfil no puede registrar egresos', '🔐'); const disp = (c.base || 0) + dayTotals(c.id).efectivo; if (f.medio === 'efectivo' && f.valor > disp) return toast('El egreso supera el efectivo disponible (' + money(disp) + ')', '🚫'); if (perfil() === 'comercial' && f.valor > S.config.fiscal.topeEgresoComercial) return pedirGerencia('Egreso de ' + money(f.valor) + ' supera el tope comercial', () => registrarMov(f)); }
+      if (f.tipo === 'EGRESO') { if (!can('egresos')) return toast('Tu perfil no puede registrar egresos', '🔐'); const disp = (c.base || 0) + dayTotals(c.id).efectivo; if (f.medio === 'efectivo' && f.valor > disp) return toast('El egreso supera el efectivo disponible (' + money(disp) + ')', '🚫'); if (perfil() !== 'gerencia' && f.valor > S.config.fiscal.topeEgresoComercial) return pedirGerencia('Egreso de ' + money(f.valor) + ' supera el tope comercial', () => registrarMov(f)); }
       registrarMov(f);
     } });
 }
@@ -4083,8 +4083,8 @@ function setPrecio(k, v) { const l = cart[k]; if (v < (l.cost || 0) && !can('baj
 function calcPayPanel() { const sub = cart.reduce((a, i) => a + i.qty * i.price, 0), total = Math.max(0, sub - (posHdr.dctoEf || 0)), rec = pays.reduce((a, p) => a + (p.amount || 0), 0); const b = $('#cambioBox'); if (b) b.innerHTML = `<div class="tiny muted">${rec >= total ? 'CAMBIO' : 'FALTA'}</div><div style="font-family:var(--disp);font-size:26px;font-weight:600;color:${rec >= total ? 'var(--ok)' : 'var(--bad)'}">${money(rec >= total ? rec - total : total - rec)}</div>`; }
 function todoEfectivo() { const sub = cart.reduce((a, i) => a + i.qty * i.price, 0); pays = [{ method: 'efectivo', amount: Math.max(0, sub - (posHdr.dctoEf || 0)), ref: '', denoms: {} }]; render(); }
 function conteoEfectivo() { const i = pays.findIndex(p => p.method === 'efectivo'); if (i < 0) pays.push({ method: 'efectivo', amount: 0, ref: '', denoms: {} }); const idx = i < 0 ? pays.length - 1 : i; modal({ title: 'Conteo de efectivo recibido', em: '🧮', body: billsBlock(idx, pays[idx].denoms), footer: `<button class="btn primary" onclick="closeModal();render()">Listo</button>` }); }
-function dctoEfectivo() { const sub = cart.reduce((a, i) => a + i.qty * i.price, 0); modal({ title: 'Descuento por pago en efectivo', em: '%', ok: 'Aplicar', body: `<div class="row c2"><label class="field"><span>%</span><input type="number" name="pct" value="0" min="0" max="100"></label><label class="field"><span>o valor</span>${mnyInput('val', posHdr.dctoEf || 0)}</label></div>`, onSubmit: f => { let v = f.val || Math.round(sub * (Number(f.pct) || 0) / 100); const pct = sub ? v / sub * 100 : 0; if (perfil() === 'comercial' && pct > S.config.fiscal.topeDescComercial) return pedirGerencia('Descuento ' + nfmt(pct) + '% supera el tope comercial', () => { posHdr.dctoEf = v; closeModal(); render(); }); posHdr.dctoEf = v; closeModal(); render(); } }); }
-function limpiarVenta() { if (cart.length && !confirm('¿Limpiar la venta actual?')) return; cart = []; pays = [{ method: 'efectivo', amount: 0, ref: '', denoms: {} }]; posHdr = { ...posHdr, nit: '', clientName: 'CONSUMIDOR FINAL', clientId: null, dctoEf: 0, priceKey: 'price' }; render(); }
+function dctoEfectivo() { const sub = cart.reduce((a, i) => a + i.qty * i.price, 0); modal({ title: 'Descuento por pago en efectivo', em: '%', ok: 'Aplicar', body: `<div class="row c2"><label class="field"><span>%</span><input type="number" name="pct" value="0" min="0" max="100"></label><label class="field"><span>o valor</span>${mnyInput('val', posHdr.dctoEf || 0)}</label></div>`, onSubmit: f => { let v = f.val || Math.round(sub * (Number(f.pct) || 0) / 100); const pct = sub ? v / sub * 100 : 0; if (perfil() !== 'gerencia' && pct > S.config.fiscal.topeDescComercial) return pedirGerencia('Descuento ' + nfmt(pct) + '% supera el tope comercial', () => { posHdr.dctoEf = v; closeModal(); render(); }); posHdr.dctoEf = v; closeModal(); render(); } }); }
+function limpiarVenta() { if (cart.length && !confirm('¿Limpiar la venta actual?')) return; cart = []; pays = [{ method: 'efectivo', amount: 0, ref: '', denoms: {} }]; posHdr = { ...posHdr, docKind: 'FACTURA', nit: '', clientName: 'CONSUMIDOR FINAL', clientId: null, dctoEf: 0, priceKey: 'price' }; render(); }
 function buscarTercero(v) { v = (v || '').trim(); if (!v) { posHdr.nit = ''; posHdr.clientId = null; posHdr.clientName = 'CONSUMIDOR FINAL'; render(); return; } const c = S.clients.find(x => x.doc === v) || S.clients.find(x => x.name.toLowerCase() === v.toLowerCase()); if (c) { posHdr.nit = c.doc || ''; posHdr.clientId = c.id; posHdr.clientName = c.name; posHdr.phone = c.phone || ''; posHdr.priceKey = c.priceKey || (c.tipos?.includes('mayorista') ? 'price2' : 'price'); repriceCart(); toast('Cliente: ' + c.name, '👤'); } else { posHdr.nit = v; posHdr.clientId = null; posHdr.clientName = ''; render(); toast('No existe: crea el tercero rápido ➕', 'ℹ️'); } }
 function terceroPorNombre(n) { const c = S.clients.find(x => x.name.toLowerCase() === (n || '').trim().toLowerCase()); if (c) buscarTercero(c.doc || c.name); else posHdr.clientName = n; }
 function crearTerceroRapido() { modal({ title: 'Crear tercero rápido', em: '⚡', ok: 'Crear y usar', body: `<div class="row c2"><label class="field"><span>Tipo ID</span><select name="tipoId">${opt(['Cédula de ciudadanía', 'NIT', 'Cédula de extranjería', 'Pasaporte'])}</select></label><label class="field"><span>Número *</span><input type="text" name="doc" value="${esc(posHdr.nit && posHdr.nit !== CF_ID ? posHdr.nit : '')}"></label></div><label class="field"><span>Nombres y apellidos *</span><input type="text" name="name"></label><div class="row c2"><label class="field"><span>Celular</span><input type="tel" name="phone"></label><label class="field"><span>Email</span><input type="email" name="email"></label></div><label class="field"><span><input type="checkbox" name="autoriza" checked style="width:auto;margin-right:7px">Autoriza tratamiento de datos</span></label>`, onSubmit: f => { if (!f.doc?.trim() || !f.name?.trim()) return toast('Número y nombre', '⚠️'); if (S.clients.find(x => x.doc === f.doc.trim())) return toast('Ya existe ese número', '⚠️'); const c = { id: uid('cl'), name: f.name.trim(), doc: f.doc.trim(), dv: f.tipoId === 'NIT' ? dvNIT(f.doc) : '', tipoId: f.tipoId, phone: f.phone, email: f.email, tipos: ['cliente'], autoriza: !!f.autoriza, purchases: 0, spent: 0, createdAt: nowISO(), diasCredito: 30, cupo: 0 }; S.clients.unshift(c); audit('TERCERO_RAPIDO', c.name, c.doc); save('clients'); closeModal(); buscarTercero(c.doc); } }); }
@@ -4122,7 +4122,7 @@ async function grabarVenta() {
     if (kind !== 'POS' || docKind === 'FACTURA') { v.cude = await cudeSim(v); v.qr = `NumFac:${v.invoice}|FecFac:${v.date}|HorFac:${hm(v.at)}|NitFac:${S.config.nit}|DocAdq:${v.nit}|ValFac:${v.total}|ValIva:${v.ivaTotal}|CUDE:${v.cude}`; }
     S.sales.unshift(v); if (cli && cli.doc !== CF_ID && docKind === 'FACTURA') { cli.purchases = (cli.purchases || 0) + 1; cli.spent = (cli.spent || 0) + total; cli.last = fecha; }
     audit('VENTA_GRABADA', v.invoice + ' ' + money(total) + ' ' + v.metodo, v.invoice);
-    cart = []; pays = [{ method: 'efectivo', amount: 0, ref: '', denoms: {} }]; posHdr = { ...posHdr, nit: '', clientName: 'CONSUMIDOR FINAL', clientId: null, dctoEf: 0, autCupo: '', metodo: 'CONTADO', priceKey: 'price' };
+    cart = []; pays = [{ method: 'efectivo', amount: 0, ref: '', denoms: {} }]; posHdr = { ...posHdr, docKind: 'FACTURA', nit: '', clientName: 'CONSUMIDOR FINAL', clientId: null, dctoEf: 0, autCupo: '', metodo: 'CONTADO', priceKey: 'price' };
     save('sales', 'products', 'clients', 'credits', 'kardex', 'counters', 'config'); render(); toast('Documento ' + v.invoice + ' grabado', '🎉');
     if (posPrint === 'pos') { verTicket(v.id); setTimeout(() => printTicket(v.id), 300); } else if (posPrint === 'carta') { verTicket(v.id); ticketPDF(v.id); } else verTicket(v.id);
   } finally { grabando = false; }
@@ -5293,7 +5293,7 @@ function v8Sync() {
     const out = {};
     S.products.forEach(p => {
       out[(p.code || p.id).toUpperCase()] = { id: p.id, name: p.name, cat: p.category, price: p.price || 0, stock: p.agotado ? 0 : (Number(p.stock) || 0),
-        hidden: !!p.webHidden, agotado: !!p.agotado, tipo: p.tipo || 'normal', sub: p.sub || '', modelos: p.modelos || [], colores: (p.colores || []).map(c => ({ n: c.n, k: c.k, url: c.url || '', off: !!c.off })), refs: (p.modelos || []).map(n => ({ m: v8BrandOf(n), n, off: (p.modelosOff || []).includes(n) })), img: p.imgUrl || '',
+        hidden: !!(p.webHidden || p.inactive), agotado: !!p.agotado, tipo: p.tipo || 'normal', sub: p.sub || '', modelos: p.modelos || [], colores: (p.colores || []).map(c => ({ n: c.n, k: c.k, url: c.url || '', off: !!c.off })), refs: (p.modelos || []).map(n => ({ m: v8BrandOf(n), n, off: (p.modelosOff || []).includes(n) })), img: p.imgUrl || '',
         ref: p.code || '', brand: p.brand || '', hasImg: !!(p.img && !p.imgUrl), desc: String(p.webDesc || '').slice(0, 600), sinInv: !!p.sinInv, nobg: !!p.nobg };
     });
     window.ytWebInv = { at: nowISO(), items: out };
@@ -5368,6 +5368,7 @@ VIEWS.after_inventario = () => { try { keepFocus('#iq'); } catch (e) { } };
 function v8ToggleWeb(id) { const p = S.products.find(x => x.id === id); if (!p) return; p.webHidden = !p.webHidden; save('products'); v8Sync(); render(); toast(p.webHidden ? 'Oculto en el catálogo web' : 'Visible en el catálogo web', p.webHidden ? '🙈' : '🌐'); }
 function v8ToggleAgotado(id) { const p = S.products.find(x => x.id === id); if (!p) return; p.agotado = !p.agotado; save('products'); v8Sync(); render(); toast(p.agotado ? 'Marcado como agotado' : 'Producto reactivado', p.agotado ? '⛔' : '♻️'); }
 function v8Borrar(id) {
+  if (perfil() !== 'gerencia') return toast('Solo gerencia puede hacer esto', '🔐'); 
   const p = S.products.find(x => x.id === id); if (!p) return;
   modal({ title: 'Eliminar producto', em: '🗑️', ok: 'Eliminar definitivamente', body: `<div class="alertbox r"><span class="em">⚠️</span><div>Vas a eliminar <b>${esc(p.name)}</b> (${esc(p.code)}). Se borra del inventario y del catálogo web. Las ventas ya registradas no se modifican.</div></div>`,
     onSubmit: () => { S.products = S.products.filter(x => x.id !== id); imgDel(id); (p.colores || []).forEach(c => imgDel(c.k)); typeof audit==='function' && audit('PRODUCTO_ELIMINADO', p.code + ' · ' + p.name); save('products'); v8Sync(); closeModal(); render(); toast('Producto eliminado', '🗑️'); } });
@@ -5530,7 +5531,7 @@ function recargarStock(id) {
       const pct = k => prevCost && p[k] ? p[k] / prevCost - 1 : null;
       const pcts = { price: pct('price'), price2: pct('price2'), price3: pct('price3') };
       p.lots.push({ id: uid('lt'), at: (f.date || today()) + 'T' + new Date().toTimeString().slice(0, 8), qty: q, unit: uc, fondo: f.fondo, supplier: f.supplier || '', ref: f.ref || '', prevCost, newCost });
-      p.stock = prevStock + q; p.cost = newCost; p.supplier = f.supplier || p.supplier; p.lastRestock = f.date || today(); if (p.agotado) p.agotado = false;
+      p.stock = (Number(p.stock) || 0) + q; p.cost = newCost; p.supplier = f.supplier || p.supplier; p.lastRestock = f.date || today(); if (p.agotado) p.agotado = false;
       if (f.repricing) Object.entries(pcts).forEach(([k, r]) => { if (r !== null) p[k] = v8R100(newCost * (1 + r)); });
       kardexLog(p.id, f.asPurchase ? 'compra' : 'entrada', q, f.ref, `Entrada · ${V8_FONDOS[f.fondo].t}${f.supplier ? ' · ' + f.supplier : ''} · costo ${money(uc)} → promedio ${money(newCost)}`, uc);
       if (f.asPurchase) { const sup = f.supplier ? ensureClient(f.supplier) : null; if (sup) sup.tipos = [...new Set([...(sup.tipos || []), 'proveedor'])];
@@ -5663,7 +5664,7 @@ async function supaStart() {
         else SYN[k] = ch;
       });
       if (take.length) {                                              /* copia de seguridad antes de reemplazar */
-        try { const raw = localStorage.getItem(LS); if (raw) { const prev = localStorage.getItem('ef_gestion_v1_bak'); if (prev) localStorage.setItem('ef_gestion_v1_bak2', prev); localStorage.setItem('ef_gestion_v1_bak', raw); localStorage.setItem('ef_gestion_v1_bak_at', nowISO()); } } catch (e) { }
+        try { const raw = localStorage.getItem(LS); if (raw) { const prev = localStorage.getItem('ef_gestion_v1_bak_' + SEDE); if (prev) localStorage.setItem('ef_gestion_v1_bak2_' + SEDE, prev); localStorage.setItem('ef_gestion_v1_bak_' + SEDE, raw); localStorage.setItem('ef_gestion_v1_bak_at_' + SEDE, nowISO()); } } catch (e) { }
       }
       take.forEach(([k, v, ch]) => { S[k] = v; SYN[k] = ch; });
       rows.forEach(r => { const k = r.path.slice(NS().length); if (KEYS.includes(k) && r.data && 'v' in r.data) BASEV[k] = JSON.stringify(r.data.v); });
@@ -5682,8 +5683,8 @@ async function supaStart() {
 }
 document.addEventListener('visibilitychange', () => { if (document.hidden) { try { flush(); } catch (e) { } } });
 function ytRestaurarBak() {
-  const raw = localStorage.getItem('ef_gestion_v1_bak'); if (!raw) return toast('No hay copia local previa en este navegador', 'ℹ️');
-  const at = localStorage.getItem('ef_gestion_v1_bak_at') || '';
+  const raw = localStorage.getItem('ef_gestion_v1_bak_' + SEDE); if (!raw) return toast('No hay copia local previa en este navegador', 'ℹ️');
+  const at = localStorage.getItem('ef_gestion_v1_bak_at_' + SEDE) || '';
   modal({ title: 'Recuperar copia previa', em: '↩️', ok: 'Recuperar', body: `<p>Se restaura la copia local guardada antes de la última sincronización (${esc(at.slice(0, 16).replace('T', ' '))}). Reemplaza los datos actuales y se sube a la nube.</p>`,
     onSubmit: () => { try { const d = JSON.parse(raw); KEYS.forEach(k => { if (d[k] !== undefined) S[k] = d[k]; }); S.config = Object.assign({}, DEFAULTS.config, S.config || {}); S.products.forEach(v8Ensure); save(); closeModal(); render(); toast('Copia previa restaurada', '↩️'); } catch (e) { toast('La copia está dañada', '🚫'); } } });
 }
@@ -6660,10 +6661,10 @@ const ytRecRe = /^(ACC|AUD|CAR|CEL|FUN|HOG|JUG|REL)-\d{3}$/;   /* los códigos q
 let ytRecMemo = { k: null, L: [] };
 function ytRecCand() {
   if (SEDE === 'todas') return [];
-  const k = (localStorage.getItem('ef_gestion_v1_bak_at') || '') + '|' + S.products.map(p => p.id).join();
+  const k = (localStorage.getItem('ef_gestion_v1_bak_at_' + SEDE) || '') + '|' + S.products.map(p => p.id).join();
   if (ytRecMemo.k === k) return ytRecMemo.L;
   const have = new Set(S.products.flatMap(p => [p.id, String(p.code || '').toUpperCase()])), L = [];
-  ['ef_gestion_v1_bak', 'ef_gestion_v1_bak2'].forEach(key => {
+  ['ef_gestion_v1_bak_' + SEDE, 'ef_gestion_v1_bak2_' + SEDE, 'ef_gestion_v1_bak', 'ef_gestion_v1_bak2'].forEach(key => {
     try { ((JSON.parse(localStorage.getItem(key) || 'null') || {}).products || []).forEach(p => {
       const c = String(p.code || '').toUpperCase();
       if (ytRecRe.test(c) && !have.has(p.id) && !have.has(c)) { have.add(p.id); have.add(c); L.push(p); }
