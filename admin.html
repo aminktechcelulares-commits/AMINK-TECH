@@ -751,7 +751,7 @@ const DEFAULTS = {
     tarifas: [{ codigo: 'EXCLUIDO', nombre: 'Excluido', pct: 0, tipo: 'IVA' }, { codigo: 'EXENTO', nombre: 'Exento', pct: 0, tipo: 'IVA' }, { codigo: 'IVA5', nombre: 'IVA 5%', pct: 5, tipo: 'IVA' }, { codigo: 'IVA19', nombre: 'IVA 19%', pct: 19, tipo: 'IVA' }, { codigo: 'INC8', nombre: 'Impoconsumo 8%', pct: 8, tipo: 'INC' }],
     cajas: [{ id: 'c0', numero: 0, nombre: 'Caja 0', activa: true }],
     users: [
-      { id: 'us_ger', nombre: 'Consolidado', perfil: 'gerencia', sede: 'todas', pin: '3sdthmiu', creado: '2026-01-01T00:00:00.000Z' },
+      { id: 'us_ger', nombre: 'Consolidado', perfil: 'gerencia', sede: 'todas', pin: 'iz95bowa', creado: '2026-01-01T00:00:00.000Z' },
       { id: 'us_cha', nombre: 'Chapinero', perfil: 'sede', sede: 'chapinero', pin: '3sdthmiu', creado: '2026-01-01T00:00:00.000Z' },
       { id: 'us_mod', nombre: 'Modelia', perfil: 'sede', sede: 'modelia', pin: '3sdthmiu', creado: '2026-01-01T00:00:00.000Z' }
     ]
@@ -897,7 +897,7 @@ function kardexLog(productId, type, qty, ref, note, cost) {
   const p = S.products.find(x => x.id === productId); if (!p) return;
   const before = p.stock - qty;
   S.kardex.unshift({ id: uid('kx'), date: today(), at: nowISO(), productId, code: p.code, name: p.name, type, qty, before, after: p.stock, cost: cost ?? p.cost ?? 0, ref: ref || '', note: note || '', who: S.config.user || '' });
-  if (S.kardex.length > 4000) S.kardex.length = 4000;
+  if (S.kardex.length > 4000) amkArchivar('kardex', S.kardex, 4000);
 }
 const resKey = kind => kind === 'FE' ? 'fe' : kind === 'CONT' ? 'cont' : 'pos';
 function resStatus(kind) {
@@ -1267,7 +1267,7 @@ function nuevaOrden() {
       S.services.unshift({
         id: uid('os'), code: consec('OS'), clientId: cli.id, clientName: cli.name, phone: f.phone, doc: f.doc,
         subject: f.subject, desc: f.desc, items: ordItems.filter(i => i.desc || i.price), assigned: f.assigned,
-        priority: f.priority, promise: f.promise, advance: f.advance, advMethod: f.advMethod,
+        priority: f.priority, promise: f.promise, advance: f.advance, advMethod: f.advMethod, advSid: f.advance > 0 ? (openCash() || {}).sid || null : null,
         warranty: Number(f.warranty) || 0, cost: f.cost, notes: f.notes, total,
         status: f.assigned ? 'asignado' : 'recibido', createdAt: nowISO(), history: [{ at: nowISO(), t: 'Orden creada' }]
       });
@@ -1723,7 +1723,7 @@ function nuevoCredito() {
       <datalist id="dlC">${S.clients.map(c => `<option value="${esc(c.name)}">`).join('')}</datalist>
       <label class="field"><span>Artículos o servicio *</span><input type="text" name="desc" placeholder="Ej: Collar dorado + aretes perla"></label>
       <div class="row c3"><label class="field"><span>Valor total *</span>${mnyInput('total')}</label>
-        <label class="field"><span>Cuota inicial <span class="hint">(opcional)</span></span>${mnyInput('initial')}</label>
+        <label class="field"><span>Cuota inicial <span class="hint">(opcional)</span></span>${mnyInput('initial')}</label><label class="field"><span>Medio de la cuota inicial</span><select name="initMethod"><option value="efectivo">Efectivo</option><option value="transferencia">Transferencia</option><option value="tarjeta">Tarjeta</option></select></label>
         <label class="field" id="fRec"><span>Fecha de recogida</span><input type="date" name="pickup" value="${addDays(today(), 15)}"></label></div>
       <div id="boxCredito" style="display:none"><div class="card" style="margin-bottom:14px"><div class="card-h"><h3><span class="em">🧮</span>Financiación</h3></div><div class="card-b">
         <div class="row c3"><label class="field"><span>Tipo de interés</span><select name="intType" onchange="calcPlan()"><option value="ninguno">Sin interés</option><option value="pct">Porcentaje (%)</option><option value="fijo">Valor fijo ($)</option></select></label>
@@ -1737,13 +1737,14 @@ function nuevoCredito() {
     onSubmit: f => {
       if (!f.clientName?.trim()) return toast('Falta el cliente', '⚠️');
       if (!f.total) return toast('Escribe el valor total', '⚠️');
+      if (f.initial > 0 && f.initMethod === 'efectivo' && !openCash()) return toast('Abre la caja para recibir la cuota inicial en efectivo', '⚠️');
       const cli = ensureClient(f.clientName, f.phone, f.doc);
       const interes = f.type === 'credito' ? (f.intType === 'pct' ? f.total * Number(f.intValue) / 100 : f.intType === 'fijo' ? Number(f.intValue) : 0) : 0;
       const grandTotal = f.total + interes;
       const schedule = f.type === 'credito' ? buildPlan(grandTotal - f.initial, Number(f.installments) || 1, f.freq, f.firstDue) : [];
       const c = {
         id: uid('cr'), code: consec('CR'), type: f.type, clientId: cli.id, clientName: cli.name, phone: f.phone, doc: f.doc,
-        desc: f.desc, total: f.total, interes, grandTotal, initial: f.initial, intType: f.intType, intValue: Number(f.intValue) || 0,
+        desc: f.desc, total: f.total, interes, grandTotal, initial: f.initial, initMethod: f.initMethod || 'efectivo', initDate: today(), initSid: f.initial > 0 ? (openCash() || {}).sid || null : null, intType: f.intType, intValue: Number(f.intValue) || 0,
         installments: Number(f.installments) || 0, freq: f.freq, firstDue: f.firstDue, deadline: f.deadline, pickup: f.pickup,
         notes: f.notes, schedule, payments: [], status: 'activo', createdAt: nowISO()
       };
@@ -1822,13 +1823,26 @@ function abonarCredito(id) {
         <label class="field"><span>Comprobante <span class="hint">(opcional)</span></span><input type="text" name="ref"></label></div></div>`,
     onSubmit: f => {
       if (!f.amount) return toast('Valor inválido', '⚠️');
-      (c.payments = c.payments || []).push({ date: today(), at: nowISO(), amount: f.amount, method: f.method, bank: f.banco, ref: f.ref });
+      if (f.amount > bal + 0.5) return toast('El abono supera el saldo (' + money(bal) + ')', '🚫');
+      if (f.method === 'efectivo' && !openCash()) return toast('Abre la caja para recibir el abono en efectivo', '⚠️');
+      (c.payments = c.payments || []).push({ date: today(), at: nowISO(), sid: (openCash() || {}).sid || null, amount: f.amount, method: f.method, bank: f.banco, ref: f.ref });
       let rest = f.amount; (c.schedule || []).forEach(q => { if (!q.paid && rest >= q.amount) { q.paid = true; rest -= q.amount; } });
       refreshCreditStatus(c); save('credits'); closeModal(); render(); toast('Abono de ' + money(f.amount) + ' registrado', '💰');
     }
   });
 }
-function entregarCredito(id) { const c = S.credits.find(x => x.id === id); c.status = 'entregado'; c.deliveredAt = nowISO(); save('credits'); closeModal(); render(); toast('Entregado', '🤝'); }
+function entregarCredito(id) {
+  const c = S.credits.find(x => x.id === id); if (!c) return;
+  const opts = S.products.filter(p => !p.inactive).map(p => `<option value="${p.id}">${esc(p.code + ' · ' + p.name)} (stock ${nfmt(p.stock || 0)})</option>`).join('');
+  modal({ title: 'Entregar ' + c.code, em: '🤝', ok: 'Entregar',
+    body: `<p class="tiny muted" style="margin:0 0 10px">${esc(c.desc || '')}</p><div class="row c2"><label class="field"><span>Producto que se entrega <span class="hint">(para descontar del inventario)</span></span><select name="pid"><option value="">— No descontar —</option>${opts}</select></label><label class="field"><span>Cantidad</span><input type="number" name="qty" value="1" min="1"></label></div>`,
+    onSubmit: f => {
+      const p = f.pid && S.products.find(x => x.id === f.pid), q = Math.max(1, Number(f.qty) || 1);
+      if (p) { p.stock = (Number(p.stock) || 0) - q; kardexLog(p.id, 'salida', -q, c.code, 'Entrega de ' + (c.type === 'credito' ? 'crédito' : 'separado') + ' ' + c.code, p.cost); c.entregaPid = p.id; c.entregaQty = q; }
+      c.status = 'entregado'; c.deliveredAt = nowISO(); try { audit('CREDITO_ENTREGADO', c.code + (p ? ' · ' + p.code + ' x' + q : '')); } catch (e) { }
+      save('credits', 'products', 'kardex'); closeModal(); render(); toast('Entregado', '🤝');
+    } });
+}
 function anularCredito(id) { if (perfil() !== 'gerencia') return toast('Solo gerencia puede hacer esto', '🔐'); const c = S.credits.find(x => x.id === id); if (!c || !confirm('¿Anular este crédito? La deuda deja de figurar en cartera.')) return; try { audit('CREDITO_ANULADO', (c.clientName || '') + ' · ' + money(c.total || 0)); } catch (e) { } c.status = 'cancelado'; save('credits'); closeModal(); render(); toast('Anulado', '🚫'); }
 function waCredito(id) {
   const c = S.credits.find(x => x.id === id), nd = nextDue(c);
@@ -2429,7 +2443,8 @@ function nuevoGasto() {
       <label class="field"><span>Comprobante <span class="hint">(opcional)</span></span><input type="text" name="ref"></label>`,
     onSubmit: f => {
       if (!f.amount) return toast('Valor inválido', '⚠️');
-      S.expenses.unshift({ id: uid('gt'), code: consec('GT'), date: f.date, at: nowISO(), category: f.category, concept: f.concept || 'Gasto', amount: f.amount, method: f.method, banco: f.banco || '', provider: f.provider, ref: f.ref });
+      if (f.method === 'efectivo' && !openCash()) return toast('Abre la caja para pagar un gasto en efectivo', '⚠️');
+      S.expenses.unshift({ id: uid('gt'), code: consec('GT'), sid: f.method === 'efectivo' ? openCash().sid : null, date: f.date, at: nowISO(), category: f.category, concept: f.concept || 'Gasto', amount: f.amount, method: f.method, banco: f.banco || '', provider: f.provider, ref: f.ref });
       save('expenses'); closeModal(); render(); toast('Gasto registrado', '💸');
     }
   });
@@ -3418,7 +3433,7 @@ function nuevaCompra() {
       const sup = ensureClient(f.supplierName); sup.tipos = [...new Set([...(sup.tipos || []), 'proveedor'])];
       const subtotal = items.reduce((a, i) => a + i.qty * i.cost, 0), ivaTotal = items.reduce((a, i) => a + i.qty * i.cost * (i.iva || 0) / 100, 0), total = subtotal + ivaTotal;
       const c = { id: uid('co'), code: consec('CO'), date: f.date, at: nowISO(), supplierId: sup.id, supplierName: sup.name, ref: f.ref, items: items.map(i => { const p = S.products.find(x => x.id === i.productId); return { ...i, code: p?.code, name: p?.name }; }), subtotal, ivaTotal, total, method: f.method, banco: f.banco || '', fondo: f.fondo || 'inventario', due: f.due, notes: f.notes, balance: f.method === 'credito' ? total : 0, payments: [] };
-      items.forEach(i => { const p = S.products.find(x => x.id === i.productId); if (p) { p.stock += i.qty; p.cost = i.cost || p.cost; p.lastRestock = f.date; p.supplier = sup.name; kardexLog(p.id, 'compra', i.qty, c.code, 'Compra ' + (f.ref || c.code), i.cost); p.fondos = p.fondos || {}; p.fondos[f.fondo || 'inventario'] = (p.fondos[f.fondo || 'inventario'] || 0) + i.qty; } });
+      items.forEach(i => { const p = S.products.find(x => x.id === i.productId); if (p) { v8Ensure(p); const ps = Math.max(0, Number(p.stock) || 0), q = Number(i.qty) || 0, uc = Number(i.cost) || p.cost || 0, nc = ps + q > 0 ? Math.round((ps * (p.cost || 0) + q * uc) / (ps + q)) : uc; (p.lots = p.lots || []).push({ id: uid('lt'), at: nowISO(), qty: q, unit: uc, fondo: f.fondo || 'inventario', supplier: sup.name, ref: c.code, prevCost: p.cost || 0, newCost: nc }); p.stock = (Number(p.stock) || 0) + q; p.cost = nc; p.lastRestock = f.date; p.supplier = sup.name; kardexLog(p.id, 'compra', i.qty, c.code, 'Compra ' + (f.ref || c.code), i.cost); p.fondos = p.fondos || {}; p.fondos[f.fondo || 'inventario'] = (p.fondos[f.fondo || 'inventario'] || 0) + i.qty; } });
       if (f.method !== 'credito') S.expenses.unshift({ id: uid('gt'), code: consec('GT'), date: f.date, at: nowISO(), category: 'Inventario', concept: 'Compra ' + c.code + ' · ' + sup.name, amount: total, method: f.method, banco: f.banco || '', fondo: f.fondo || 'inventario', provider: sup.name, ref: f.ref });
       S.purchases.unshift(c); save('purchases', 'products', 'kardex', 'expenses', 'clients'); closeModal(); render(); toast('Compra ' + c.code + ' grabada', '🛍️');
     } });
@@ -3677,7 +3692,7 @@ function guardarDian() {
    ========================================================== */
 
 /* ---------------- AUDITORÍA ---------------- */
-function audit(action, detail, ref) { S.audit.unshift({ id: uid('au'), at: nowISO(), date: today(), user: curUser()?.nombre || S.config.user || '', perfil: curUser()?.perfil || '', action, detail: detail || '', ref: ref || '' }); if (S.audit.length > 5000) S.audit.length = 5000; save('audit'); }
+function audit(action, detail, ref) { S.audit.unshift({ id: uid('au'), at: nowISO(), date: today(), user: curUser()?.nombre || S.config.user || '', perfil: curUser()?.perfil || '', action, detail: detail || '', ref: ref || '' }); if (S.audit.length > 5000) amkArchivar('audit', S.audit, 5000); save('audit'); }
 
 /* ---------------- PERFILES Y SESIÓN ---------------- */
 const PERFILES = { gerencia: '👑 Gerencia', comercial: '💵 Comercial', bodega: '📦 Bodega' };
@@ -4011,6 +4026,7 @@ dayMovements = function (d) { const mv = _dayMov(d); S.cashMoves.filter(m => m.d
 
 /* ---------------- POS PRO (réplica VENTAS) ---------------- */
 let posLine = null, posPrint = 'pos';
+const conDcto = (items, d) => { const s = items.reduce((a, i) => a + i.qty * i.price, 0); if (!d || !s) return items; const k = Math.max(0, s - d) / s; return items.map(i => ({ ...i, price: i.price * k })); };   /* reparte el descuento en efectivo */
 const impuestosDoc = items => { let base = 0, iva = 0, inc = 0; items.forEach(i => { const t = i.qty * i.price; const tf = tarifaDe(i.tarifa || (i.iva ? 'IVA' + i.iva : 'EXENTO')); if (tf.tipo === 'INC' || i.inc) { const b = Math.round(t / (1 + (tf.tipo === 'INC' ? tf.pct : 8) / 100)); inc += t - b; base += b; } else if (tf.pct) { const b = Math.round(t / (1 + tf.pct / 100)); iva += t - b; base += b; } else base += t; }); return { base, iva, inc }; };
 VIEWS.pos = () => {
   if (!can('vender')) return `<div class="empty"><span class="em">🔐</span><h4>Tu perfil no vende</h4></div>`;
@@ -4018,7 +4034,7 @@ VIEWS.pos = () => {
   if (!c) return `<div style="margin-bottom:14px">${barraEstado()}</div><div class="card" style="max-width:540px;margin:0 auto"><div class="card-b" style="text-align:center;padding:36px"><div style="font-size:44px">🔓</div><h3 style="font-family:var(--disp);margin:12px 0 6px">Abre la caja para vender</h3><p class="muted tiny">Los documentos se amarran a la sesión de caja abierta.</p><button class="btn primary" onclick="abrirCaja()">Abrir caja</button></div></div>`;
   if (!pays.length) pays = [{ method: 'efectivo', amount: 0, ref: '', denoms: {} }];
   const kind = S.config.fiscal.contingencia ? 'CONT' : posHdr.docType, st = resStatus(kind);
-  const sub = cart.reduce((a, i) => a + i.qty * i.price, 0), tx = impuestosDoc(cart), dEf = posHdr.dctoEf || 0, total = Math.max(0, sub - dEf);
+  const sub = cart.reduce((a, i) => a + i.qty * i.price, 0), tx = impuestosDoc(conDcto(cart, posHdr.dctoEf || 0)), dEf = posHdr.dctoEf || 0, total = Math.max(0, sub - dEf);
   const rec = pays.reduce((a, p) => a + (p.amount || 0), 0), cambio = Math.max(0, rec - total);
   const cli = posHdr.clientId ? S.clients.find(x => x.id === posHdr.clientId) : null;
   const cats = ['Todas', ...[...new Set(S.products.map(p=>p.category).filter(Boolean))].sort()];
@@ -4096,7 +4112,7 @@ async function grabarVenta() {
   const kind = S.config.fiscal.contingencia ? 'CONT' : posHdr.docType, st = resStatus(kind); if (st.exhausted || st.expired) return toast('Resolución agotada o vencida', '🚫');
   const cli = posHdr.clientId ? S.clients.find(x => x.id === posHdr.clientId) : null; const isCF = !cli || cli.doc === CF_ID;
   if (cli?.inactive) return toast('Tercero inhabilitado: no facturable', '🚫');
-  const sub = cart.reduce((a, i) => a + i.qty * i.price, 0), tx = impuestosDoc(cart), total = Math.max(0, sub - (posHdr.dctoEf || 0));
+  const sub = cart.reduce((a, i) => a + i.qty * i.price, 0), tx = impuestosDoc(conDcto(cart, posHdr.dctoEf || 0)), total = Math.max(0, sub - (posHdr.dctoEf || 0));
   const isCredit = posHdr.metodo === 'CREDITO' || pays.some(p => p.method === 'credito' && p.amount > 0);
   if ((isCredit || posHdr.docType === 'FE') && isCF) return toast((isCredit ? 'Venta a crédito' : 'Factura electrónica') + ' exige tercero identificado', '🚫');
   const efectivo = pays.filter(p => p.method === 'efectivo').reduce((a, p) => a + p.amount, 0), otros = pays.filter(p => p.method !== 'efectivo').reduce((a, p) => a + p.amount, 0);
@@ -4138,7 +4154,7 @@ document.addEventListener('keydown', e => {
 /* ticket: leyenda simulación, régimen, caja, tarifas y QR */
 const _tk = posTicketHTML;
 posTicketHTML = function (v) {
-  let h = _tk(v); const tx = impuestosDoc(v.items || []); const byT = {}; (v.items || []).forEach(i => { const tf = tarifaDe(i.tarifa || (i.iva ? 'IVA' + i.iva : 'EXENTO')); const t = i.qty * i.price; const b = tf.pct ? Math.round(t / (1 + tf.pct / 100)) : t; (byT[tf.nombre] = byT[tf.nombre] || { b: 0, v: 0 }); byT[tf.nombre].b += b; byT[tf.nombre].v += t - b; });
+  let h = _tk(v); const tx = impuestosDoc(conDcto(v.items || [], v.dctoEfectivo || 0)); const byT = {}; (v.items || []).forEach(i => { const tf = tarifaDe(i.tarifa || (i.iva ? 'IVA' + i.iva : 'EXENTO')); const t = i.qty * i.price; const b = tf.pct ? Math.round(t / (1 + tf.pct / 100)) : t; (byT[tf.nombre] = byT[tf.nombre] || { b: 0, v: 0 }); byT[tf.nombre].b += b; byT[tf.nombre].v += t - b; });
   h = h.replace('<hr><div><b>', `<div class="c">${esc(S.config.fiscal.regimen)}</div><hr><div class="c"><b>${v.docType === 'FE' ? 'FACTURA ELECTRÓNICA DE VENTA' : v.docType === 'CONT' ? 'FACTURA DE CONTINGENCIA' : 'Documento equivalente electrónico tiquete POS'}</b></div><div>${esc(v.caja || 'Caja 0')} · Cajero ${esc(v.user || '')}</div><hr><div><b>`);
   h = h.replace('<hr><div class="c">' + esc(S.config.ticketFoot || '¡Gracias por su compra!'), `<hr><table>${Object.entries(byT).map(([k, t]) => `<tr><td>${esc(k)}</td><td class="r">base ${money(t.b)} · imp ${money(t.v)}</td></tr>`).join('')}</table>${v.cude ? `<hr><div style="word-break:break-all;font-size:8px">CUDE: ${esc(v.cude)}</div><div class="c" id="qrbox_${v.id}" style="margin:6px auto;width:96px;height:96px"></div>` : ''}<div class="c" style="font-size:9px;border:1px solid #000;padding:3px;margin:6px 0"><b>DOCUMENTO SIMULADO — SIN VALIDEZ ANTE LA DIAN</b></div><hr><div class="c">${esc(S.config.ticketFoot || '¡Gracias por su compra!')}`);
   return h;
@@ -4207,7 +4223,7 @@ function notaCredito(saleId) {
       <table><thead><tr><th>Ref.</th><th>Detalle</th><th class="num">Facturado</th><th class="num">Ya devuelto</th><th class="num">Devolver</th><th class="num">Valor</th></tr></thead><tbody>
       ${window._nc.items.map((i, k) => `<tr><td class="tiny">${esc(i.code || '')}</td><td>${esc(i.name)}</td><td class="num">${nfmt(i.qty)}</td><td class="num muted">${nfmt(i.qty - i.max)}</td><td class="num"><input type="number" min="0" max="${i.max}" value="0" style="width:70px;text-align:center;padding:5px" oninput="window._nc.items[${k}].dev=Math.min(${i.max},Math.max(0,Number(this.value)||0));ncTot()"></td><td class="num" id="ncv${k}">$0</td></tr>`).join('')}</tbody></table>
       <div class="totals"><div class="big"><span>Total nota crédito</span><span id="ncTot">$0</span></div></div>
-      <div class="row c2" style="margin-top:14px"><label class="field"><span>Reintegro</span><select name="reintegro"><option value="efectivo">💵 Efectivo (egreso de caja)</option><option value="saldo">📒 Saldo a favor en cartera</option></select></label><label class="field"><span>Motivo *</span><select name="motivo">${opt(['Devolución de mercancía', 'Producto defectuoso', 'Error en precio', 'Error en cantidad', 'Garantía', 'Otro'])}</select></label></div>
+      <div class="row c2" style="margin-top:14px"><label class="field"><span>Reintegro</span><select name="reintegro">${(v.creditId && (S.credits.find(x => x.id === v.creditId) || {}).status !== 'cancelado') || (v.fiado && !v.fiado.paid) ? '<option value="deuda">📉 Rebajar la deuda del cliente (venta a crédito)</option>' : ''}<option value="efectivo">💵 Efectivo (egreso de caja)</option><option value="saldo">📒 Saldo a favor en cartera</option></select></label><label class="field"><span>Motivo *</span><select name="motivo">${opt(['Devolución de mercancía', 'Producto defectuoso', 'Error en precio', 'Error en cantidad', 'Garantía', 'Otro'])}</select></label></div>
       <label class="field"><span>Observación</span><input type="text" name="obs"></label>`,
     onSubmit: f => {
       const items = window._nc.items.filter(i => i.dev > 0).map(i => ({ productId: i.productId, code: i.code, name: i.name, qty: i.dev, price: i.price, cost: i.cost || 0, tarifa: i.tarifa, iva: i.iva })); if (!items.length) return toast('Indica cantidades a devolver', '⚠️');
@@ -4216,6 +4232,11 @@ function notaCredito(saleId) {
       const n = { id: uid('nt'), code: consec('NC'), type: 'NC', saleId: v.id, invoice: v.invoice || v.code, clientId: v.clientId, clientName: v.clientName, nit: v.nit, date: today(), at: nowISO(), items, total, reintegro: f.reintegro, motivo: f.motivo, obs: f.obs, user: curUser()?.nombre || S.config.user, sid: c?.sid || null };
       items.forEach(i => { const p = S.products.find(x => x.id === i.productId); if (p) { p.stock += i.qty; p.sold = Math.max(0, (p.sold || 0) - i.qty); kardexLog(p.id, 'nota_credito', i.qty, n.code, 'Devolución ' + v.invoice, i.cost); } });
       if (f.reintegro === 'efectivo') { S.cashMoves.unshift({ id: uid('mc'), code: consec('MC'), sid: c.sid, date: today(), at: nowISO(), tipo: 'EGRESO', concepto: 'Reintegro nota crédito', tercero: v.clientName, valor: total, medio: 'efectivo', soporte: n.code, user: n.user, ncId: n.id }); }
+      else if (f.reintegro === 'deuda') {
+        const cr = v.creditId && S.credits.find(x => x.id === v.creditId);
+        if (cr) { (cr.payments = cr.payments || []).push({ date: today(), at: nowISO(), amount: total, method: 'notacredito', ref: n.code }); refreshCreditStatus(cr); save('credits'); }
+        else if (v.fiado) { v.fiado.amount = Math.max(0, (v.fiado.amount || v.total) - total); if (!v.fiado.amount) { v.fiado.paid = true; v.status = 'ok'; } save('sales'); }
+      }
       else { const cli = S.clients.find(x => x.id === v.clientId); if (cli) cli.saldoFavor = (cli.saldoFavor || 0) + total; }
       const cli = S.clients.find(x => x.id === v.clientId); if (cli) cli.spent = Math.max(0, (cli.spent || 0) - total);
       S.notes.unshift(n); audit('NOTA_CREDITO', n.code + ' sobre ' + n.invoice + ' ' + money(total), n.code); save('notes', 'products', 'kardex', 'cashMoves', 'clients', 'counters'); closeModal(); render(); toast('Nota crédito ' + n.code + ' emitida', '↩️');
@@ -4321,10 +4342,12 @@ function cierreData(c) {
   const nc = notas.filter(n => n.type === 'NC'), nd = notas.filter(n => n.type === 'ND');
   const med = {}; ok.forEach(v => (v.payments || []).forEach(p => { const g = ['cheque', 'bono'].includes(p.method) ? 'chequebono' : p.method; (med[g] = med[g] || { n: 0, v: 0 }); med[g].n++; med[g].v += p.amount; }));
   const ingresos = movs.filter(m => m.tipo === 'INGRESO'), egresos = movs.filter(m => m.tipo === 'EGRESO');
-  const antic = S.services.filter(s => s.advance > 0 && diaLocal(s.createdAt) === c.id);   /* anticipos de órdenes de servicio */
-  const abonos = S.credits.reduce((a, cr) => a + (cr.payments || []).filter(p => p.date === c.id && p.method === 'efectivo').reduce((b, p) => b + p.amount, 0), 0) + antic.filter(s => s.advMethod === 'efectivo').reduce((a, s) => a + s.advance, 0);
-  const abonosTot = S.credits.reduce((a, cr) => a + (cr.payments || []).filter(p => p.date === c.id).reduce((b, p) => b + p.amount, 0), 0) + antic.reduce((a, s) => a + s.advance, 0);
-  const gastosEf = S.expenses.filter(g => g.date === c.id && g.method === 'efectivo' && !g.mcId).reduce((a, g) => a + g.amount, 0);
+  const enTurno = x => x.sid ? x.sid === c.sid : x.date === c.id;   /* registros viejos sin turno: por fecha */
+  const antic = S.services.filter(s => s.advance > 0 && (s.advSid ? s.advSid === c.sid : diaLocal(s.createdAt) === c.id))
+    .concat(S.credits.filter(cr => cr.initial > 0 && (cr.initSid ? cr.initSid === c.sid : cr.initDate === c.id)).map(cr => ({ advance: cr.initial, advMethod: cr.initMethod || 'efectivo' })));   /* + cuotas iniciales */   /* anticipos de órdenes de servicio */
+  const abonos = S.credits.reduce((a, cr) => a + (cr.payments || []).filter(p => enTurno(p) && p.method === 'efectivo').reduce((b, p) => b + p.amount, 0), 0) + antic.filter(s => s.advMethod === 'efectivo').reduce((a, s) => a + s.advance, 0);
+  const abonosTot = S.credits.reduce((a, cr) => a + (cr.payments || []).filter(p => enTurno(p) && p.method !== 'notacredito').reduce((b, p) => b + p.amount, 0), 0) + antic.reduce((a, s) => a + s.advance, 0);
+  const gastosEf = S.expenses.filter(g => enTurno(g) && g.method === 'efectivo' && !g.mcId).reduce((a, g) => a + g.amount, 0);
   const ventasTotal = ok.reduce((a, v) => a + v.total, 0) - nc.reduce((a, n) => a + n.total, 0) + nd.reduce((a, n) => a + n.total, 0);
   const porMedios = Object.values(med).reduce((a, m) => a + m.v, 0) - nc.reduce((a, n) => a + n.total, 0) + nd.reduce((a, n) => a + n.total, 0);
   const ingTot = ingresos.reduce((a, m) => a + m.valor, 0) + abonosTot, egrTot = egresos.reduce((a, m) => a + m.valor, 0) + gastosEf;
@@ -4469,7 +4492,7 @@ function confirmarAplicar(c, mode, alc) {
       if (mode === 'inicializar' && f.word !== 'CONFIRMAR') return toast('Escribe CONFIRMAR', '⚠️');
       let k = 0;
       if (mode === 'inicializar') alc.forEach(p => { if (!(p.id in c.counts) && p.stock !== 0) { const q = -p.stock; p.stock = 0; kardexLog(p.id, 'captura', q, c.code, 'Inicialización de inventario', p.cost); k++; } });
-      Object.entries(c.counts).forEach(([pid, cnt]) => { const p = S.products.find(x => x.id === pid); if (!p) return; const before = p.stock; p.stock = mode === 'sumar' ? p.stock + cnt : cnt; const q = p.stock - before; if (q) { kardexLog(p.id, 'captura', q, c.code, 'Captura física (' + mode + ')', p.cost); k++; } });
+      Object.entries(c.counts).forEach(([pid, cnt]) => { const p = S.products.find(x => x.id === pid); if (!p) return; const before = p.stock; p.stock = mode === 'sumar' ? p.stock + cnt : cnt + (c.base && pid in c.base ? p.stock - c.base[pid] : 0);   /* + lo vendido/entrado desde que se contó */ const q = p.stock - before; if (q) { kardexLog(p.id, 'captura', q, c.code, 'Captura física (' + mode + ')', p.cost); k++; } });
       c.applied = true; c.mode = mode; c.estado = 'APLICADO'; c.appliedAt = nowISO(); c.appliedBy = curUser()?.nombre || ''; audit('CONTEO_APLICADO', c.name + ' · ' + mode + ' · ' + nfmt(k) + ' ajustes', c.code); save('captures', 'products', 'kardex'); closeModal(); render(); toast(nfmt(k) + ' tarjeta(s) ajustadas', '✅');
     } });
 }
@@ -4538,6 +4561,7 @@ const _anularFactura = typeof anularFactura === 'function' ? anularFactura : nul
 if (_anularFactura) {
   anularFactura = function(id) {
     if (!can('cancelar_factura') && perfil() !== 'gerencia') return toast('Solo Gerencia puede anular facturas', '🔐');
+    if ((S.notes || []).some(n => n.saleId === id && n.type === 'NC')) return toast('Esta factura ya tiene notas crédito: haz otra nota crédito por lo que falta', '🚫');
     _anularFactura(id);
   };
 }
@@ -5355,7 +5379,7 @@ VIEWS.inventario = function () {
       <button class="btn" onclick="gestionarCategorias()">🏷️ Categorías</button>
       <button class="btn primary" onclick="editarProducto()">➕ Nuevo producto</button></div>
     
-    <div class="kpis" style="margin-bottom:14px">${kpi('🏷️', 'Referencias', nfmt(P.length), nfmt(units) + ' unidades')}${kpi('💼', 'Inventario a costo', money(vCost), 'costo promedio × stock')}${kpi('💎', 'Inventario a precio público', money(vPrice), 'utilidad potencial ' + money(vPrice - vCost))}${kpi('🚦', 'Requieren atención', nfmt(cnt.agotado + cnt.escaso), cnt.agotado + ' agotados · ' + cnt.escaso + ' por agotarse', cnt.agotado + cnt.escaso ? 'down' : '')}</div>
+    <div class="kpis" style="margin-bottom:14px">${kpi('🏷️', 'Referencias', nfmt(P.length), nfmt(units) + ' unidades')}${can('ver_costos') ? kpi('💼', 'Inventario a costo', money(vCost), 'costo promedio × stock') : ''}${kpi('💎', 'Inventario a precio público', money(vPrice), can('ver_costos') ? 'utilidad potencial ' + money(vPrice - vCost) : 'valor de venta del stock')}${kpi('🚦', 'Requieren atención', nfmt(cnt.agotado + cnt.escaso), cnt.agotado + ' agotados · ' + cnt.escaso + ' por agotarse', cnt.agotado + cnt.escaso ? 'down' : '')}</div>
     <div class="card" style="padding:14px">
       <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center"><div style="flex:1 1 260px"><input id="iq" class="v8-search" type="search" placeholder="🔍 Buscar por nombre, referencia, proveedor o celular…" value="${esc(v8F.q)}" oninput="v8F.q=this.value;render()"></div></div>
       <div class="v8-vf"><select onchange="v8F.marca=this.value;v8F.ref='';render()"><option value="">📱 Todas las marcas</option>${marcasUsadas.map(m => `<option ${v8F.marca === m ? 'selected' : ''}>${esc(m)}</option>`).join('')}</select>
@@ -5445,6 +5469,7 @@ function editarProducto(id) {
       if (S.products.some(x => x.id !== p?.id && String(x.code || '').toUpperCase() === code)) return toast('Esa referencia ya existe, cámbiala', '⚠️');
       const data = { code, name: f.name.trim(), category: cat, supplier: (f.supplier || '').trim(), tipo: f.tipo, sub: (f.tipo === 'vidrio' || f.tipo === 'hidrogel') ? f.sub : '',
         min: Number(f.min) || 0, cost: f.cost || 0, price: f.price || 0, price2: f.price2 || 0, price3: f.price3 || 0, modelos: [...v8Sel], modelosOff: [...v8Off].filter(x => v8Sel.has(x)), desc: f.desc || '' };
+      if (p && !can('kardex_precios') && ['cost', 'price', 'price2', 'price3'].some(k => (p[k] || 0) !== (data[k] || 0))) { Object.assign(data, { cost: p.cost, price: p.price, price2: p.price2, price3: p.price3 }); toast('Los precios y el costo solo los cambia Consolidado: se guardó lo demás', 'ℹ️'); }
       let t;
       if (p) {
         ['cost', 'price', 'price2', 'price3'].forEach(k => { if ((p[k] || 0) !== data[k]) S.priceHistory.unshift({ id: uid('ph'), at: nowISO(), productId: p.id, code: p.code, field: k, from: p[k] || 0, to: data[k], who: S.config.user || '' }); });
@@ -5516,7 +5541,7 @@ function recargarStock(id) {
   const p = S.products.find(x => x.id === id); if (!p) return; v8Ensure(p);
   const provs = [...new Set(['PROVEEDOR GENERAL', ...S.clients.filter(c => c.tipos?.includes('proveedor')).map(c => c.name), ...S.products.map(x => x.supplier).filter(Boolean)])];
   modal({ title: 'Entrada de stock · ' + p.name, em: '📥', ok: 'Registrar entrada',
-    body: `<div class="alertbox b"><span class="em">📦</span><div>Existencia actual: <b>${nfmt(p.stock)}</b> u · costo promedio actual: <b>${money(p.cost)}</b></div></div>
+    body: `<div class="alertbox b"><span class="em">📦</span><div>Existencia actual: <b>${nfmt(p.stock)}</b> u${can('ver_costos') ? ` · costo promedio actual: <b>${money(p.cost)}</b>` : ''}</div></div>
       <div class="row c3" style="margin-top:14px"><label class="field"><span>Unidades que entran</span><input type="number" name="qty" id="v8Eq" value="1" min="1" oninput="v8EntPrev(${p.stock},${p.cost || 0})"></label>
         <label class="field"><span>Costo unitario de esta compra</span>${mnyInput('cost', p.cost || 0, 'id="v8Ec"')}</label>
         <label class="field"><span>¿Con qué dinero se compró?</span><select name="fondo">${Object.entries(V8_FONDOS).map(([k, f]) => `<option value="${k}">${f.e} ${f.t}</option>`).join('')}</select></label></div>
@@ -5554,7 +5579,7 @@ function v8EntPrev(stock, cost) {
 function verProducto(id) {
   const p = S.products.find(x => x.id === id); if (!p) return; const A = v8Alloc(p), s = v8Status(p), S2 = V8_ST[s];
   const imgs = [v8Img(p) ? { n: 'Principal', src: IMG[p.id] || p.imgUrl } : null, ...(p.colores || []).map(c => ({ n: c.n + (c.off ? ' · agotado' : ''), src: c.url || IMG[c.k] }))].filter(x => x && x.src);
-  const util = k => p.cost && p[k] ? ((p[k] / p.cost - 1) * 100).toFixed(1) + '%' : '—';
+  const util = k => can('ver_costos') && p.cost && p[k] ? ((p[k] / p.cost - 1) * 100).toFixed(1) + '%' : '—';
   const lotsSorted = [...A.lots].sort((a, b) => String(b.at).localeCompare(String(a.at)));
   modal({ title: p.name, em: '📦', wide: true, footer: `<button class="btn" onclick="closeModal()">Cerrar</button>`,
     body: `<div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px"><span class="tag ${S2.c === 'r' ? 'r' : S2.c === 'o' ? 'y' : 'g'}">${S2.e} ${S2.t}</span>${p.webHidden ? '<span class="tag">🙈 Oculto en la web</span>' : '<span class="tag b">🌐 Visible en la web</span>'}<span class="tag">${V8_TIPOS[p.tipo || 'normal']}</span>${p.sub ? `<span class="tag p">${esc(p.sub)}</span>` : ''}</div>
@@ -5563,14 +5588,14 @@ function verProducto(id) {
         <div><table style="width:100%"><tbody>
           <tr><td class="muted">Referencia</td><td><b>${esc(p.code)}</b></td></tr><tr><td class="muted">Categoría</td><td>${esc(p.category || '—')}</td></tr>
           <tr><td class="muted">Proveedor</td><td>${esc(p.supplier || '—')}</td></tr><tr><td class="muted">Stock</td><td><b>${nfmt(p.stock)}</b> u (mínimo ${nfmt(p.min || 0)})</td></tr>
-          <tr><td class="muted">Costo promedio</td><td><b>${money(p.cost)}</b></td></tr>
+          ${can('ver_costos') ? `<tr><td class="muted">Costo promedio</td><td><b>${money(p.cost)}</b></td></tr>` : ''}
           <tr><td class="muted">${esc(pLabel('p1'))}</td><td><b>${money(p.price)}</b> · utilidad ${util('price')}</td></tr>
           <tr><td class="muted">${esc(pLabel('p2'))}</td><td><b>${money(p.price2)}</b> · utilidad ${util('price2')}</td></tr>
           <tr><td class="muted">${esc(pLabel('p3'))}</td><td><b>${money(p.price3)}</b> · utilidad ${util('price3')}</td></tr>
-          <tr><td class="muted">Valor del stock</td><td>${money((p.stock || 0) * (p.cost || 0))} a costo · ${money((p.stock || 0) * (p.price || 0))} a precio público</td></tr>
+          <tr><td class="muted">Valor del stock</td><td>${can('ver_costos') ? money((p.stock || 0) * (p.cost || 0)) + ' a costo · ' : ''}${money((p.stock || 0) * (p.price || 0))} a precio público</td></tr>
           <tr><td class="muted">Vendidas</td><td>${nfmt(p.sold || 0)} u</td></tr></tbody></table></div></div>
       <div class="v8-sec"><h4>💰 ¿Con qué dinero está comprado el stock actual?</h4><div class="v8-fondos">
-        ${Object.entries(V8_FONDOS).map(([k, f]) => `<div class="f ${f.c}"><small>${f.e} ${f.t}</small><b>${nfmt(A.by[k] || 0)} u</b><small>${money(A.lots.filter(l => l.fondo === k).reduce((a, l) => a + l.rem * (l.unit || 0), 0))} a costo de compra</small></div>`).join('')}
+        ${Object.entries(V8_FONDOS).map(([k, f]) => `<div class="f ${f.c}"><small>${f.e} ${f.t}</small><b>${nfmt(A.by[k] || 0)} u</b>${can('ver_costos') ? `<small>${money(A.lots.filter(l => l.fondo === k).reduce((a, l) => a + l.rem * (l.unit || 0), 0))} a costo de compra</small>` : ''}</div>`).join('')}
         ${A.sinOrigen ? `<div class="f"><small>❔ Sin origen registrado</small><b>${nfmt(A.sinOrigen)} u</b><small>ajustes manuales</small></div>` : ''}</div>
         <div class="tiny muted" style="margin-top:8px">Las ventas descuentan primero las unidades más antiguas (método PEPS / FIFO).</div></div>
       <div class="v8-sec"><h4>🧾 Entradas de stock</h4><div class="tbl-wrap"><table style="width:100%"><thead><tr><th>Fecha</th><th>Unidades</th><th>Quedan</th><th>Costo unit.</th><th>Variación</th><th>Origen</th><th>Proveedor</th></tr></thead><tbody>
@@ -5826,7 +5851,7 @@ function ytWebDesc(id) {
 (function () {
   if (ADMIN_LOGIN_MODE !== 'supabase' || !SUPA_ON) return;
   const VK = 'yt_admin_ok';
-  const GER_PIN_EXTRA = '3sdthmiu';                    /* PIN alternativo de Gerencia (además del guardado en Usuarios) */
+  const GER_PIN_EXTRA = '';   /* sin PIN alterno: Consolidado usa el suyo */                    /* PIN alternativo de Gerencia (además del guardado en Usuarios) */
   let mail = ADMIN_EMAIL_DEF || (function () { try { return localStorage.getItem('yt_admin_mail') || ''; } catch (e) { return ''; } })();
   let busy = false, cool = 0, codeVal = null, codeExp = 0, codeTries = 0, pinTries = 0, codeSent = false;
   SESSION = null; try { localStorage.removeItem('ef_session'); } catch (e) { }
@@ -5945,7 +5970,7 @@ function ytWebDesc(id) {
   function pin(id) {
     const u = users().find(x => x.id === id); if (!u) return;
     const c = ((g('v11Pin') || {}).value || '').trim(); if (!c) return msg('Escribe tu PIN.');
-    if (c !== AMK_PIN) {
+    if (c !== String((AMK_USERS.find(x => x.id === u.id) || {}).pin || AMK_PIN)) {   /* Consolidado tiene PIN propio */
       try { audit('LOGIN_FALLIDO', 'PIN incorrecto · ' + u.nombre); } catch (e) { }
       if (++pinTries >= 5) { forget(); return stepEmail('Demasiados intentos. Vuelve a verificar tu cuenta.'); }
       return msg('PIN incorrecto (' + pinTries + '/5).');
@@ -6239,7 +6264,7 @@ function ytBgAuto() {
   const tarOf = i => i.tarifa || (i.iva ? 'IVA' + i.iva : 'EXENTO');
   const numQ = v => { const n = parseFloat(String(v ?? '').replace(',', '.')); return isNaN(n) ? 0 : n; };
   const T = () => {
-    const sub = cart.reduce((a, i) => a + i.qty * i.price, 0), tx = impuestosDoc(cart), dEf = posHdr.dctoEf || 0, total = Math.max(0, sub - dEf);
+    const sub = cart.reduce((a, i) => a + i.qty * i.price, 0), tx = impuestosDoc(conDcto(cart, posHdr.dctoEf || 0)), dEf = posHdr.dctoEf || 0, total = Math.max(0, sub - dEf);
     const rec = pays.reduce((a, p) => a + (p.amount || 0), 0);
     return { sub, tx, dEf, total, rec, cambio: Math.max(0, rec - total), falta: Math.max(0, total - rec), units: cart.reduce((a, i) => a + i.qty, 0) };
   };
@@ -6560,7 +6585,7 @@ function ytBgAuto() {
    Gerencia puede entrar a una sede (opera con todos los permisos) o a la vista Consolidada (suma ambas; solo lectura). */
 var AMK_PIN = '3sdthmiu';   /* shortcut: PIN único fijo en el código (pedido del cliente); para PIN por perfil, leerlo de S.config.users */
 var AMK_USERS = [
-  { id: 'us_ger', nombre: 'Consolidado', perfil: 'gerencia', sede: 'todas', desc: 'Ambas sedes sumadas: ventas, caja, inventario, reportes y estados financieros · pide PIN' },
+  { id: 'us_ger', nombre: 'Consolidado', perfil: 'gerencia', sede: 'todas', pin: 'iz95bowa', desc: 'Ambas sedes sumadas: ventas, caja, inventario, reportes y estados financieros · pide PIN' },
   { id: 'us_cha', nombre: 'Chapinero', perfil: 'sede', sede: 'chapinero', desc: 'Inventario, caja y facturas de Chapinero · pide PIN' },
   { id: 'us_mod', nombre: 'Modelia', perfil: 'sede', sede: 'modelia', desc: 'Inventario, caja y facturas de Modelia · pide PIN' }
 ];
@@ -6574,7 +6599,7 @@ Object.keys(PERM).forEach(k => { if (PERM[k].includes('comercial') || PERM[k].in
 
 function amkPrepSede() {
   const c = S.config; c.users = (c.users || []).filter(u => AMK_USERS.some(a => a.id === u.id));   /* solo Consolidado, Chapinero y Modelia */
-  AMK_USERS.forEach(u => { const x = c.users.find(y => y.id === u.id); if (x) Object.assign(x, { nombre: u.nombre, perfil: u.perfil, sede: u.sede, pin: AMK_PIN }); else c.users.push({ id: u.id, nombre: u.nombre, perfil: u.perfil, sede: u.sede, pin: AMK_PIN, creado: nowISO() }); });
+  AMK_USERS.forEach(u => { const x = c.users.find(y => y.id === u.id); if (x) Object.assign(x, { nombre: u.nombre, perfil: u.perfil, sede: u.sede, pin: u.pin || AMK_PIN }); else c.users.push({ id: u.id, nombre: u.nombre, perfil: u.perfil, sede: u.sede, pin: u.pin || AMK_PIN, creado: nowISO() }); });
   if (SEDES[SEDE] && c.amkSede !== SEDE) {   /* primera vez en la sede: numeración y caja propias */
     const pre = SEDE === 'chapinero' ? 'CH' : 'MO';
     if (!c.res.pos.actual) c.res.pos.prefijo = pre;
@@ -6798,6 +6823,45 @@ async function imgRetry() {
     return _ed(id);
   };
 })();
+
+/* ---- I: el capturador recuerda el stock que había al contar cada referencia ---- */
+(function () {
+  ['setCount', 'capScan'].forEach(name => {
+    const f = window[name]; if (typeof f !== 'function') return;
+    window[name] = function () {
+      const r = f.apply(this, arguments), c = window._cap;
+      if (c && c.counts) { c.base = c.base || {}; Object.keys(c.counts).forEach(pid => { if (!(pid in c.base)) { const p = S.products.find(x => x.id === pid); if (p) c.base[pid] = Number(p.stock) || 0; } }); }
+      return r;
+    };
+  });
+})();
+/* ---- K: lo que sobra del kardex o la auditoría se guarda por mes en archive/<sede>/<sección>_AAAAMM ---- */
+function amkArchivar(key, arr, max) {
+  if (!DBX || DBX !== SUPA_DB) return;                 /* sin nube no se recorta: no se pierde nada */
+  const old = arr.splice(max), byM = {};
+  old.forEach(x => { const m = String(x.date || x.at || '').slice(0, 7).replace('-', '') || 'sinfecha'; (byM[m] = byM[m] || []).push(x); });
+  Object.entries(byM).forEach(async ([m, L]) => {
+    const path = 'archive/' + SEDE + '/' + key + '_' + m;
+    for (let i = 0; i < 3; i++) {
+      try { const s = await SUPA_DB.doc(path).get(); const prev = (s.exists && s.data() && s.data().v) || []; const ids = new Set(prev.map(x => x.id)); await SUPA_DB.doc(path).set({ v: prev.concat(L.filter(x => !ids.has(x.id))), at: nowISO() }); return; }
+      catch (e) { await new Promise(r => setTimeout(r, 2000 * (i + 1))); }
+    }
+    arr.push(...L); save(key);                          /* no se pudo archivar: se devuelve para no perderlo */
+  });
+}
+/* ---- L: antes de numerar una factura se toma el último número de la nube (dos equipos en la misma sede) ---- */
+async function amkSyncNum() {
+  if (DBX !== SUPA_DB) return;
+  try {
+    const s = await Promise.race([SUPA_DB.doc(NS() + 'config').get(), new Promise((_, r) => setTimeout(() => r(new Error('lento')), 2500))]);
+    const rc = s.exists && s.data() && s.data().v; if (!rc || !rc.res) return;
+    Object.keys(S.config.res || {}).forEach(k => { const ra = (rc.res[k] || {}).actual || 0; if (ra > (S.config.res[k].actual || 0)) S.config.res[k].actual = ra; });
+  } catch (e) { }
+}
+(function () { const _g = grabarVenta; grabarVenta = async function () { if (!grabando) await amkSyncNum(); return _g.apply(this, arguments); }; })();
+
+/* PIN por perfil: si amkPrepSede cambió algún PIN, se guarda la configuración (amkPinGuardado) */
+(function () { const _p = amkPrepSede; amkPrepSede = function () { const pins = () => JSON.stringify(((S.config || {}).users || []).map(u => u.id + ':' + u.pin)); const a = pins(); const r = _p.apply(this, arguments); if (pins() !== a) save('config'); return r; }; })();
 </script>
 </body>
 </html>
