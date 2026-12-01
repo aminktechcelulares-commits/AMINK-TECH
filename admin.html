@@ -5623,7 +5623,8 @@ function verProducto(id) {
 }
 /* ---------- V9 · Reinicio a cero (una sola vez) + inventario precargado ---------- */
 (function () { try {
-  if (localStorage.getItem('ep_reset_v') !== 'z7') {
+  if (localStorage.getItem('ep_reset_v') !== 'z7') { try { localStorage.setItem('ep_reset_v', 'z7'); } catch (e) { } }
+  if (false) {
     ['products','clients','services','sales','credits','expenses','cashdays','wholesale','campaigns','kardex','warranties','captures','purchases','held','audit','priceHistory','cashMoves','notes','cobros']
       .forEach(k => { if (Array.isArray(DEFAULTS[k])) S[k] = []; });
     S.counters = Object.assign({}, DEFAULTS.counters);
@@ -5684,7 +5685,9 @@ async function supaStart() {
   if (!(await supaToken())) { supaState = 'login'; supaBadge(); toast('Nube desconectada: los cambios se guardan solo en este navegador. Toca el botón de nube para conectar.', '⚠️'); return; }
   supaState = 'sync'; supaBadge();
   try {
+    const sd0 = typeof SEDE === 'undefined' ? '' : SEDE;
     const rows = await supaReq('GET', '?path=like.' + encodeURIComponent(NS()) + '*&select=path,data');
+    if ((typeof SEDE === 'undefined' ? '' : SEDE) !== sd0) return;   /* se cambió de sede mientras se descargaba */
     for (const k in BASEV) delete BASEV[k];
     const kept = [];
     if (rows.length) {
@@ -5692,7 +5695,11 @@ async function supaStart() {
       rows.forEach(r => {
         const k = r.path.slice(NS().length); if (!(KEYS.includes(k) && r.data && 'v' in r.data)) return;
         const lh = hashStr(JSON.stringify(S[k])), ch = hashStr(JSON.stringify(r.data.v));
-        if (SYN[k] !== undefined && lh !== SYN[k]) kept.push(k);      /* cambios locales sin subir: se conservan */
+        const esDef = JSON.stringify(S[k]) === JSON.stringify(DEFAULTS[k]);
+        if (lh !== ch && (dirty.has(k) || (!esDef && (SYN[k] === undefined ? (k !== 'config' && amkSinNube().has(k)) : lh !== SYN[k])))) {   /* cambios locales sin subir */
+          if (SYN[k] !== undefined && ch === SYN[k]) kept.push(k);                           /* solo cambió este equipo: se sube */
+          else { S[k] = SYN[k] !== undefined ? mrg3(undefined, S[k], r.data.v, null, k) : mrg3(undefined, r.data.v, S[k], null, k); kept.push(k); }   /* cambiaron los dos: se mezclan */
+        }
         else if (lh !== ch) take.push([k, r.data.v, ch]);             /* la nube trae algo distinto: se baja */
         else SYN[k] = ch;
       });
@@ -5708,10 +5715,10 @@ async function supaStart() {
       const have = new Set(rows.map(r => r.path)); KEYS.forEach(k => { if (!have.has(NS() + k)) kept.push(k); });
     } else { DBX = SUPA_DB; save(); }
     if (kept.length) save(...kept);                                   /* sube lo que solo estaba en este navegador */
-    window.__ytKept = kept;
+    window.__ytKept = kept; try { localStorage.removeItem('yt_sinnube_' + (typeof SEDE === 'undefined' ? '' : SEDE)); } catch (e) { }
     const _rm = ytQuitarSeed();
     if (_rm.length) { _rm.forEach(p => { imgDel(p.id); (p.colores || []).forEach(x => x && x.k && imgDel(x.k)); }); save('products', 'kardex', 'priceHistory'); try { v8Sync(); } catch (e) { } }
-    supaPushCatalog(); supaState = 'ok'; supaBadge(); render(); toast(kept.length ? 'Nube sincronizada · se conservaron y subieron tus cambios locales' : 'Datos sincronizados con la nube', '☁️');
+    supaState = 'ok'; try { v8Sync(); } catch (e) { supaPushCatalog(); } supaBadge(); render(); toast(kept.length ? 'Nube sincronizada · se conservaron y subieron tus cambios locales' : 'Datos sincronizados con la nube', '☁️');
   } catch (e) { console.warn(e); supaState = 'err'; supaBadge(); toast('No se pudo conectar con la nube: ' + e.message, '⚠️'); }
 }
 document.addEventListener('visibilitychange', () => { if (document.hidden) { try { flush(); } catch (e) { } } });
@@ -5743,7 +5750,7 @@ function supaPanel() {
   document.head.appendChild(st);
   const go = () => setTimeout(() => { if (SESSION) supaStart(); }, 700);
   if (window.__efListo) go(); else window.addEventListener('ef:listo', go, { once: true });
-  window.addEventListener('focus', () => { if (supaState === 'ok') supaStart(); });
+  /* focus: lo cubre amkPull (antes un supaStart completo podía pisar lo recién guardado) */
 })();
 
 
@@ -6635,6 +6642,7 @@ async function amkConsolidar() {
   supaState = 'sync'; supaBadge(); DBX = null;
   try {
     const rows = await supaReq('GET', '?path=like.store%2F*&select=path,data');
+    if (SEDE !== 'todas') return;                                     /* se cambió de sede mientras se descargaba */
     const M = JSON.parse(JSON.stringify(DEFAULTS)); let cfg = null; const cats = new Set();
     Object.keys(SEDES).forEach(sd => {
       const pre = 'store/' + sd + '/';
@@ -6846,7 +6854,7 @@ async function imgRetry() {
 })();
 /* ---- K: lo que sobra del kardex o la auditoría se guarda por mes en archive/<sede>/<sección>_AAAAMM ---- */
 function amkArchivar(key, arr, max) {
-  if (!DBX || DBX !== SUPA_DB) return;                 /* sin nube no se recorta: no se pierde nada */
+  if (!DBX || DBX !== SUPA_DB) return; const sd = SEDE;                 /* sin nube no se recorta: no se pierde nada */
   const old = arr.splice(max), byM = {};
   old.forEach(x => { const m = String(x.date || x.at || '').slice(0, 7).replace('-', '') || 'sinfecha'; (byM[m] = byM[m] || []).push(x); });
   Object.entries(byM).forEach(async ([m, L]) => {
@@ -6855,7 +6863,7 @@ function amkArchivar(key, arr, max) {
       try { const s = await SUPA_DB.doc(path).get(); const prev = (s.exists && s.data() && s.data().v) || []; const ids = new Set(prev.map(x => x.id)); await SUPA_DB.doc(path).set({ v: prev.concat(L.filter(x => !ids.has(x.id))), at: nowISO() }); return; }
       catch (e) { await new Promise(r => setTimeout(r, 2000 * (i + 1))); }
     }
-    arr.push(...L); save(key);                          /* no se pudo archivar: se devuelve para no perderlo */
+    if (SEDE === sd) { S[key].push(...L); save(key); } else { try { localStorage.setItem('yt_arch_pend_' + sd + '_' + key + '_' + m, JSON.stringify(L)); } catch (e) { } }   /* no se pudo archivar: se devuelve */
   });
 }
 /* ---- L: antes de numerar una factura se toma el último número de la nube (dos equipos en la misma sede) ---- */
@@ -6902,6 +6910,17 @@ function fiPlanHTML(v) {
   const f = v.fiado; if (!f || !f.schedule || f.schedule.length < 2) return '';
   return `<table class="tbl" style="margin-top:10px"><thead><tr><th>#</th><th>Fecha</th><th class="num">Cuota</th><th></th></tr></thead><tbody>${f.schedule.map(q => `<tr><td>${q.n}</td><td>${dmy(q.date)}</td><td class="num">${money(q.amount)}</td><td>${q.paid ? '<span class="tag g">Pagada</span>' : q.date < today() ? '<span class="tag r">Vencida</span>' : ''}</td></tr>`).join('')}</tbody></table>`;
 }
+
+/* ---- si el arranque con la nube falló (sin red), se reintenta solo ---- */
+/* lo que se hizo con la nube caída en un navegador que nunca sincronizó: se suma al conectar */
+function amkSinNube() { try { return new Set(JSON.parse(localStorage.getItem('yt_sinnube_' + (typeof SEDE === 'undefined' ? '' : SEDE)) || '[]')); } catch (e) { return new Set(); } }
+(function () { const _sv = save; save = function (...ks) {
+  if (!DBX && supaState === 'err') { const s = amkSinNube(); (ks.length ? ks : KEYS).forEach(k => s.add(k)); try { localStorage.setItem('yt_sinnube_' + (typeof SEDE === 'undefined' ? '' : SEDE), JSON.stringify([...s])); } catch (e) { } }
+  return _sv.apply(this, ks);
+}; })();
+var amkRetryStart = setInterval(() => {
+  try { if (supaState === 'err' && !DBX && SUPA_ON && (typeof SEDE === 'undefined' || SEDE !== 'todas') && navigator.onLine !== false && !document.hidden) supaStart(); } catch (e) { }
+}, 20000);
 </script>
 </body>
 </html>

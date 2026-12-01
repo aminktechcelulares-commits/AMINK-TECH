@@ -525,14 +525,19 @@ function renderDiag() {
 
 /* fotos subidas desde el admin: se piden por lotes solo cuando la tarjeta entra en pantalla */
 function needImg(id) { if (!id || id in IMG || imgQ.has(id) || inflight.has(id)) return; imgQ.add(id); clearTimeout(imgT); imgT = setTimeout(flushImgs, 80); }
+const imgTry = {};
 async function flushImgs() {
-  const ids = [...imgQ].slice(0, 24); ids.forEach(i => { imgQ.delete(i); inflight.add(i); });
+  const ids = [...imgQ].slice(0, 12); ids.forEach(i => { imgQ.delete(i); inflight.add(i); });
   if (!ids.length) return;
   try {
     const rows = await rest('?select=path,data&path=' + inList(ids.map(i => 'images/' + i)));
     rows.forEach(r => { const id = r.path.slice(7); if (r.data && r.data.v) IMG[id] = r.data.v; });
     ids.forEach(i => { if (!IMG[i]) IMG[i] = false; });
-  } catch (e) { /* sin conexión: se reintenta cuando la tarjeta vuelva a pintarse */ }
+  } catch (e) {                                   /* sin conexión: se reintenta con espera creciente */
+    ids.forEach(i => inflight.delete(i)); const n = (imgTry[ids[0]] || 0) + 1;
+    if (n <= 3) { ids.forEach(i => imgTry[i] = n); setTimeout(() => { ids.forEach(i => { if (!(i in IMG)) imgQ.add(i); }); flushImgs(); }, 3000 * 2 ** (n - 1)); }
+    return;
+  }
   ids.forEach(i => inflight.delete(i));
   ids.forEach(paintImg);
   if (imgQ.size) flushImgs();
