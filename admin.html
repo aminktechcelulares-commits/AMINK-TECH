@@ -624,6 +624,7 @@ const mnyInput = (name, val = 0, extra = '') =>
 
 const uid = p => p + '_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
 const today = () => new Date().toLocaleDateString('en-CA');
+const diaLocal = iso => iso ? new Date(iso).toLocaleDateString('en-CA') : '';   /* fecha de Colombia de un nowISO() */
 const nowISO = () => new Date().toISOString();
 const dmy = d => { if (!d) return '—'; const p = String(d).slice(0, 10).split('-'); return p.length === 3 ? `${p[2]}/${p[1]}/${p[0]}` : d; };
 const hm = iso => iso ? new Date(iso).toLocaleTimeString('es-CO', { hour: '2-digit', minute: '2-digit' }) : '';
@@ -1030,11 +1031,11 @@ function dayMovements(d) {
     mv.push({ t: cr ? 'Venta (parte a crédito)' : 'Venta', ref: v.invoice || v.code, who: v.clientName || 'Mostrador', in: v.total - cr, cash: cashOfSale(v), at: v.at }); });
   S.credits.forEach(c => (c.payments || []).filter(p => p.date === d).forEach(p =>
     mv.push({ t: 'Abono ' + (c.type === 'separado' ? 'separado' : 'crédito'), ref: c.code, who: c.clientName, in: p.amount, cash: p.method === 'efectivo' ? p.amount : 0, at: p.at })));
-  S.services.filter(s => s.deliveredAt && !servAnul(s) && !s.invoiceId && String(s.deliveredAt).slice(0, 10) === d).forEach(s => {
+  S.services.filter(s => s.deliveredAt && !servAnul(s) && !s.invoiceId && diaLocal(s.deliveredAt) === d).forEach(s => {
     const r = (s.total || 0) - (s.advance || 0);
     if (r > 0) mv.push({ t: 'Servicio entregado', ref: s.code, who: s.clientName, in: r, cash: s.payMethod === 'efectivo' ? r : 0, at: s.deliveredAt });
   });
-  S.services.filter(s => s.advance > 0 && String(s.createdAt).slice(0, 10) === d).forEach(s =>
+  S.services.filter(s => s.advance > 0 && diaLocal(s.createdAt) === d).forEach(s =>
     mv.push({ t: 'Abono orden', ref: s.code, who: s.clientName, in: s.advance, cash: s.advMethod === 'efectivo' ? s.advance : 0, at: s.createdAt }));
   S.expenses.filter(g => g.date === d).forEach(g =>
     mv.push({ t: 'Gasto · ' + g.category, ref: g.code || '', who: g.provider || g.concept, out: g.amount, cash: g.method === 'efectivo' ? -g.amount : 0, at: g.at }));
@@ -1051,7 +1052,7 @@ function dayTotals(d) {
 function grossProfit(from, to) {
   let rev = 0, cost = 0;
   S.sales.filter(v => v.date >= from && v.date <= to && v.status !== 'anulada' && v.type !== 'servicio').forEach(v => { rev += v.total; (v.items || []).forEach(i => cost += (i.cost || 0) * i.qty); });
-  S.services.filter(s => s.deliveredAt && !servAnul(s) && String(s.deliveredAt).slice(0, 10) >= from && String(s.deliveredAt).slice(0, 10) <= to).forEach(s => { rev += s.total || 0; cost += s.cost || 0; });
+  S.services.filter(s => s.deliveredAt && !servAnul(s) && diaLocal(s.deliveredAt) >= from && diaLocal(s.deliveredAt) <= to).forEach(s => { rev += s.total || 0; cost += s.cost || 0; });
   return { rev, cost, gross: rev - cost };
 }
 const openCash = () => S.cashdays.find(c => !c.closedAt);
@@ -2439,7 +2440,7 @@ function borrarGasto(id) { if (perfil() !== 'gerencia') return toast('Solo geren
 let rFrom = monthKey(today()) + '-01', rTo = today(), rProv = 'PROVEEDOR GENERAL';
 VIEWS.reportes = () => {
   const ventas = S.sales.filter(v => v.date >= rFrom && v.date <= rTo && v.status !== 'anulada');
-  const servs = S.services.filter(s => s.deliveredAt && !servAnul(s) && String(s.deliveredAt).slice(0, 10) >= rFrom && String(s.deliveredAt).slice(0, 10) <= rTo);
+  const servs = S.services.filter(s => s.deliveredAt && !servAnul(s) && diaLocal(s.deliveredAt) >= rFrom && diaLocal(s.deliveredAt) <= rTo);
   const gastos = S.expenses.filter(g => g.date >= rFrom && g.date <= rTo);
   const gp = grossProfit(rFrom, rTo), totG = gastos.reduce((a, g) => a + g.amount, 0), neta = gp.gross - totG;
   const met = {}; ventas.forEach(v => (v.payments || []).forEach(p => met[p.method] = (met[p.method] || 0) + p.amount));
@@ -3212,8 +3213,8 @@ function comisionEventos() {
     const util = (v.items || []).reduce((a, i) => a + i.qty * (i.price - (i.cost || 0)), 0) - (v.discount || 0);
     ev.push({ date: v.date, seller: v.seller, kind: 'Venta', ref: v.invoice || v.code, client: v.clientName, venta: v.total, util });
   });
-  if (coF.incServ) S.services.filter(s => s.deliveredAt && !servAnul(s) && String(s.deliveredAt).slice(0, 10) >= coF.from && String(s.deliveredAt).slice(0, 10) <= coF.to && s.assigned && (!coF.seller || s.assigned === coF.seller)).forEach(s =>
-    ev.push({ date: String(s.deliveredAt).slice(0, 10), seller: s.assigned, kind: 'Servicio', ref: s.code, client: s.clientName, venta: s.total || 0, util: (s.total || 0) - (s.cost || 0) }));
+  if (coF.incServ) S.services.filter(s => s.deliveredAt && !servAnul(s) && diaLocal(s.deliveredAt) >= coF.from && diaLocal(s.deliveredAt) <= coF.to && s.assigned && (!coF.seller || s.assigned === coF.seller)).forEach(s =>
+    ev.push({ date: diaLocal(s.deliveredAt), seller: s.assigned, kind: 'Servicio', ref: s.code, client: s.clientName, venta: s.total || 0, util: (s.total || 0) - (s.cost || 0) }));
   ev.forEach(e => { const pct = coF.pct !== '' ? Number(coF.pct) : (S.config.comisiones?.[e.seller] ?? S.config.comisionPct ?? 0); e.pct = pct; e.base = coF.base === 'utilidad' ? e.util : e.venta; e.com = Math.round(e.base * pct / 100); });
   return ev.sort((a, b) => b.date.localeCompare(a.date));
 }
@@ -3477,7 +3478,7 @@ let finF = { from: monthKey(today()) + '-01', to: today() };
 function finData() {
   const { from, to } = finF;
   const ventas = S.sales.filter(v => v.status !== 'anulada' && v.type !== 'servicio' && v.date >= from && v.date <= to);
-  const servs = S.services.filter(s => s.deliveredAt && !servAnul(s) && String(s.deliveredAt).slice(0, 10) >= from && String(s.deliveredAt).slice(0, 10) <= to);
+  const servs = S.services.filter(s => s.deliveredAt && !servAnul(s) && diaLocal(s.deliveredAt) >= from && diaLocal(s.deliveredAt) <= to);
   const gastos = S.expenses.filter(g => g.date >= from && g.date <= to && g.category !== 'Inventario');
   const vProd = ventas.reduce((a, v) => a + v.total, 0), vServ = servs.reduce((a, s) => a + (s.total || 0), 0);
   const cProd = ventas.reduce((a, v) => a + (v.items || []).reduce((b, i) => b + i.qty * (i.cost || 0), 0), 0), cServ = servs.reduce((a, s) => a + (s.cost || 0), 0);
@@ -4320,8 +4321,9 @@ function cierreData(c) {
   const nc = notas.filter(n => n.type === 'NC'), nd = notas.filter(n => n.type === 'ND');
   const med = {}; ok.forEach(v => (v.payments || []).forEach(p => { const g = ['cheque', 'bono'].includes(p.method) ? 'chequebono' : p.method; (med[g] = med[g] || { n: 0, v: 0 }); med[g].n++; med[g].v += p.amount; }));
   const ingresos = movs.filter(m => m.tipo === 'INGRESO'), egresos = movs.filter(m => m.tipo === 'EGRESO');
-  const abonos = S.credits.reduce((a, cr) => a + (cr.payments || []).filter(p => p.date === c.id && p.method === 'efectivo').reduce((b, p) => b + p.amount, 0), 0);
-  const abonosTot = S.credits.reduce((a, cr) => a + (cr.payments || []).filter(p => p.date === c.id).reduce((b, p) => b + p.amount, 0), 0);
+  const antic = S.services.filter(s => s.advance > 0 && diaLocal(s.createdAt) === c.id);   /* anticipos de órdenes de servicio */
+  const abonos = S.credits.reduce((a, cr) => a + (cr.payments || []).filter(p => p.date === c.id && p.method === 'efectivo').reduce((b, p) => b + p.amount, 0), 0) + antic.filter(s => s.advMethod === 'efectivo').reduce((a, s) => a + s.advance, 0);
+  const abonosTot = S.credits.reduce((a, cr) => a + (cr.payments || []).filter(p => p.date === c.id).reduce((b, p) => b + p.amount, 0), 0) + antic.reduce((a, s) => a + s.advance, 0);
   const gastosEf = S.expenses.filter(g => g.date === c.id && g.method === 'efectivo' && !g.mcId).reduce((a, g) => a + g.amount, 0);
   const ventasTotal = ok.reduce((a, v) => a + v.total, 0) - nc.reduce((a, n) => a + n.total, 0) + nd.reduce((a, n) => a + n.total, 0);
   const porMedios = Object.values(med).reduce((a, m) => a + m.v, 0) - nc.reduce((a, n) => a + n.total, 0) + nd.reduce((a, n) => a + n.total, 0);
@@ -4340,7 +4342,7 @@ function bankBalances(c) {
   const lbl = p => p.method === 'transferencia' ? (p.bank || 'Sin asignar') : p.method === 'tarjeta' ? 'Datáfono / Tarjeta' : p.method === 'cheque' ? 'Cheques' : p.method === 'bono' ? 'Bonos' : (p.bank || p.method);
   (docsDeSesion(c) || []).filter(v => v.status !== 'anulada' && (v.docKind || 'FACTURA') === 'FACTURA').forEach(v => (v.payments || []).forEach(p => { if (p.method === 'efectivo' || p.method === 'credito') return; add(lbl(p), p.amount); }));
   S.credits.forEach(cr => (cr.payments || []).filter(p => p.date === c.id && p.method !== 'efectivo').forEach(p => add(lbl(p), p.amount)));
-  S.services.filter(s => s.deliveredAt && !servAnul(s) && !s.invoiceId && String(s.deliveredAt).slice(0, 10) === c.id && s.payMethod && s.payMethod !== 'efectivo').forEach(s => add(s.payBank || 'Sin asignar', (s.total || 0) - (s.advance || 0)));
+  S.services.filter(s => s.deliveredAt && !servAnul(s) && !s.invoiceId && diaLocal(s.deliveredAt) === c.id && s.payMethod && s.payMethod !== 'efectivo').forEach(s => add(s.payBank || 'Sin asignar', (s.total || 0) - (s.advance || 0)));
   movsDeSesion(c).forEach(m => { if (m.medio === 'efectivo') return; if (m.tipo === 'INGRESO') add(m.banco, m.valor); else if (m.tipo === 'EGRESO') add(m.banco, -m.valor); });
   S.expenses.filter(g => g.date === c.id && g.method && g.method !== 'efectivo' && !g.mcId && g.banco).forEach(g => add(g.banco, -g.amount));
   (S.notes || []).filter(n => (n.sid ? n.sid === c.sid : n.date === c.id)).forEach(n => { if (n.type === 'ND' && n.medio === 'transferencia') add(n.banco, n.total); else if (n.type === 'NC' && n.reintegro === 'transferencia') add(n.banco, -n.total); });
